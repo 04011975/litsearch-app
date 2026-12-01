@@ -857,3 +857,617 @@ def test_export_all_sources_bulk_requires_async_job(client):
         r.json()["detail"]
         == "All-sources bulk export is only available via async export job."
     )
+
+
+def test_export_semantic_scholar_relevance_bulk_multiple_pages(
+    client,
+    monkeypatch,
+):
+    import csv
+
+    calls = []
+
+    def fake_search_semantic_scholar(
+        q,
+        *,
+        page=1,
+        n=10,
+        year_min=None,
+        year_max=None,
+        has_abstract=False,
+    ):
+        calls.append((page, n))
+
+        # Simulate the connector's actual page-size limit.
+        n = max(1, min(int(n), 100))
+        offset = (page - 1) * n
+
+        papers = [
+            Paper(
+                id=f"ss-bulk-{i}",
+                source="semantic_scholar",
+                title=f"Semantic Scholar bulk paper {i}",
+                authors=["Test Author"],
+                journal="Test Journal",
+                year=2025,
+                doi=f"10.1234/ss-bulk-{i}",
+                abstract="Test abstract",
+            )
+            for i in range(offset + 1, min(offset + n, 1000) + 1)
+        ]
+
+        return papers, 1000
+
+    monkeypatch.setattr(
+        "app.main.search_semantic_scholar",
+        fake_search_semantic_scholar,
+    )
+
+    monkeypatch.setattr(
+        client.app.state,
+        "redis",
+        None,
+        raising=False,
+    )
+
+    r = client.get(
+        "/export/csv",
+        params={
+            "q": "semantic scholar bulk pagination regression",
+            "source": "semantic_scholar",
+            "scope": "bulk",
+            "sort": "relevance",
+            "bulk_limit": 250,
+        },
+    )
+
+    assert r.status_code == 200
+
+    rows = list(csv.DictReader(io.StringIO(r.text)))
+
+    assert len(rows) == 250
+    assert calls == [(1, 100), (2, 100), (3, 100)]
+
+    assert [row["ID"] for row in rows] == [
+        f"ss-bulk-{i}" for i in range(1, 251)
+    ]
+
+
+def test_export_semantic_scholar_relevance_bulk_ignores_legacy_cache(
+    client,
+    monkeypatch,
+):
+    from app.main import make_cache_key
+    from app.models.paper import Paper
+
+    calls = []
+    cache_reads = []
+    cache_writes = []
+
+    query = "semantic scholar direct legacy cache regression"
+
+    legacy_key = make_cache_key(
+        "export:semantic_scholar:bulk",
+        {
+            "q": query,
+            "limit": 250,
+            "mode": "relevance",
+            "sort": "relevance",
+            "year_min": None,
+            "year_max": None,
+            "has_abstract": False,
+        },
+    )
+
+    legacy_papers = [
+        Paper(
+            id=f"ss-legacy-{i}",
+            source="semantic_scholar",
+            title=f"Legacy cached paper {i}",
+            authors=["Legacy Author"],
+            journal="Legacy Journal",
+            year=2024,
+            doi=f"10.1234/ss-legacy-{i}",
+            abstract="Legacy cached abstract",
+        )
+        for i in range(1, 101)
+    ]
+
+    legacy_payload = [
+        p.to_dict()
+        for p in legacy_papers
+    ]
+
+    cache = {
+        legacy_key: legacy_payload,
+    }
+
+    async def fake_cache_get_json(redis, key):
+        cache_reads.append(key)
+        return cache.get(key)
+
+    async def fake_cache_set_json(redis, key, payload, ttl_s):
+        cache[key] = payload
+        cache_writes.append((key, payload, ttl_s))
+
+    def fake_search_semantic_scholar(
+        q,
+        *,
+        page=1,
+        n=10,
+        year_min=None,
+        year_max=None,
+        has_abstract=False,
+    ):
+        calls.append((page, n))
+
+        n = max(1, min(int(n), 100))
+        offset = (page - 1) * n
+
+        papers = [
+            Paper(
+                id=f"ss-fresh-{i}",
+                source="semantic_scholar",
+                title=f"Fresh Semantic Scholar paper {i}",
+                authors=["Test Author"],
+                journal="Test Journal",
+                year=2025,
+                doi=f"10.1234/ss-fresh-{i}",
+                abstract="Fresh test abstract",
+            )
+            for i in range(offset + 1, min(offset + n, 250) + 1)
+        ]
+
+        return papers, 250
+
+    monkeypatch.setattr(
+        client.app.state,
+        "redis",
+        object(),
+        raising=False,
+    )
+
+    monkeypatch.setattr(
+        "app.main.cache_get_json",
+        fake_cache_get_json,
+    )
+
+    monkeypatch.setattr(
+        "app.main.cache_set_json",
+        fake_cache_set_json,
+    )
+
+    monkeypatch.setattr(
+        "app.main.search_semantic_scholar",
+        fake_search_semantic_scholar,
+    )
+
+    response = client.get(
+        "/export/csv",
+        params={
+            "q": query,
+            "source": "semantic_scholar",
+            "scope": "bulk",
+            "sort": "relevance",
+            "bulk_limit": 250,
+        },
+    )
+
+    import csv
+    import io
+
+    assert response.status_code == 200
+
+    rows = list(csv.DictReader(io.StringIO(response.text)))
+
+    assert len(rows) == 250
+    assert calls == [(1, 100), (2, 100), (3, 100)]
+
+    assert [row["ID"] for row in rows] == [
+        f"ss-fresh-{i}"
+        for i in range(1, 251)
+    ]
+
+    assert legacy_key not in cache_reads
+    assert cache[legacy_key] == legacy_payload
+
+    new_key = make_cache_key(
+        "export:semantic_scholar:relevance:bulk:v2",
+        {
+            "q": query,
+            "limit": 250,
+            "mode": "relevance",
+            "sort": "relevance",
+            "year_min": None,
+            "year_max": None,
+            "has_abstract": False,
+        },
+    )
+
+    assert cache_reads == [new_key]
+    assert len(cache_writes) == 1
+    assert len(cache) == 2
+
+    written_key, written_payload, written_ttl = cache_writes[0]
+
+    assert written_key == new_key
+    assert len(written_payload) == 250
+    assert written_ttl == 900
+
+    assert cache[new_key] == written_payload
+
+    assert [p["id"] for p in written_payload] == [
+        f"ss-fresh-{i}"
+        for i in range(1, 251)
+    ]
+
+
+@pytest.mark.parametrize(
+    "requested_limit, expected_status, expected_count",
+    [
+        (999, 200, 999),
+        (1000, 200, 1000),
+        (1001, 422, 0),
+    ],
+)
+def test_export_semantic_scholar_relevance_bulk_result_window(
+    client,
+    monkeypatch,
+    requested_limit,
+    expected_status,
+    expected_count,
+):
+    import csv
+
+    calls = []
+
+    def fake_search_semantic_scholar(
+        q,
+        *,
+        page=1,
+        n=10,
+        year_min=None,
+        year_max=None,
+        has_abstract=False,
+    ):
+        calls.append((page, n))
+
+        n = max(1, min(int(n), 100))
+        offset = (page - 1) * n
+
+        papers = [
+            Paper(
+                id=f"ss-window-{i}",
+                source="semantic_scholar",
+                title=f"Semantic Scholar window paper {i}",
+                authors=["Test Author"],
+                journal="Test Journal",
+                year=2025,
+                doi=f"10.1234/ss-window-{i}",
+                abstract="Test abstract",
+            )
+            for i in range(
+                offset + 1,
+                min(offset + n, 5000) + 1,
+            )
+        ]
+
+        return papers, 5000
+
+    monkeypatch.setattr(
+        "app.main.search_semantic_scholar",
+        fake_search_semantic_scholar,
+    )
+
+    monkeypatch.setattr(
+        client.app.state,
+        "redis",
+        None,
+        raising=False,
+    )
+    r = client.get(
+        "/export/csv",
+        params={
+            "q": "semantic scholar relevance result window regression",
+            "source": "semantic_scholar",
+            "scope": "bulk",
+            "sort": "relevance",
+            "bulk_limit": requested_limit,
+        },
+    )
+
+    assert r.status_code == expected_status
+
+    if expected_status == 422:
+        assert calls == []
+
+        assert r.json()["detail"] == (
+            "Semantic Scholar relevance export is limited "
+            "to the first 1000 results. "
+            "Use Most recent first or Oldest first "
+            "for larger exports."
+        )
+
+        return
+
+
+    rows = list(csv.DictReader(io.StringIO(r.text)))
+
+    assert len(rows) == expected_count
+
+    assert calls == [
+        (page, 100)
+        for page in range(1, 11)
+    ]
+
+    assert [row["ID"] for row in rows] == [
+        f"ss-window-{i}"
+        for i in range(1, expected_count + 1)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("ui_sort", "api_sort"),
+    [
+        ("date_desc", "publicationDate:desc"),
+        ("date_asc", "publicationDate:asc"),
+    ],
+)
+def test_export_semantic_scholar_chronological_bulk_preserves_cache(
+    client,
+    monkeypatch,
+    ui_sort,
+    api_sort,
+):
+    import csv
+    import io
+
+    from app.main import make_cache_key
+    from app.models.paper import Paper
+
+    query = "semantic scholar chronological cache regression"
+
+    expected_cache_key = make_cache_key(
+        "export:semantic_scholar:bulk",
+        {
+            "q": query,
+            "limit": 250,
+            "mode": "bulk",
+            "sort": api_sort,
+            "year_min": None,
+            "year_max": None,
+            "has_abstract": False,
+        },
+    )
+
+    papers = [
+        Paper(
+            id=f"ss-chronological-{i}",
+            source="semantic_scholar",
+            title=f"Chronological Paper {i}",
+            authors=["Test Author"],
+            journal="Test Journal",
+            year=2025,
+        )
+        for i in range(250)
+    ]
+
+    cached_results = {
+        expected_cache_key: [
+            paper.to_dict() for paper in papers
+        ],
+    }
+
+    cache_reads = []
+
+    async def fake_cache_get_json(redis, key):
+        cache_reads.append(key)
+        return cached_results.get(key)
+
+    async def unexpected_cache_write(*args, **kwargs):
+        pytest.fail(
+            "Existing chronological cache must not be rewritten"
+        )
+
+    def unexpected_api_call(*args, **kwargs):
+        pytest.fail(
+            "Existing chronological cache must prevent API calls"
+        )
+
+    monkeypatch.setattr(
+        client.app.state,
+        "redis",
+        object(),
+        raising=False,
+    )
+
+    monkeypatch.setattr(
+        "app.main.cache_get_json",
+        fake_cache_get_json,
+    )
+
+    monkeypatch.setattr(
+        "app.main.cache_set_json",
+        unexpected_cache_write,
+    )
+
+    monkeypatch.setattr(
+        "app.main.search_semantic_scholar_bulk",
+        unexpected_api_call,
+    )
+
+    monkeypatch.setattr(
+        "app.main.search_semantic_scholar",
+        unexpected_api_call,
+    )
+
+    response = client.get(
+        "/export/csv",
+        params={
+            "q": query,
+            "source": "semantic_scholar",
+            "scope": "bulk",
+            "sort": ui_sort,
+            "bulk_limit": 250,
+        },
+    )
+
+    assert response.status_code == 200
+    assert cache_reads == [expected_cache_key]
+
+    rows = list(
+        csv.DictReader(io.StringIO(response.text))
+    )
+
+    assert len(rows) == 250
+
+    assert [row["ID"] for row in rows] == [
+        paper.id for paper in papers
+    ]
+
+
+def test_export_semantic_scholar_relevance_page_ignores_bulk_limit(
+    client,
+    monkeypatch,
+):
+    import csv
+    import io
+
+    from app.models.paper import Paper
+
+    calls = []
+
+    def fake_search_semantic_scholar(
+        q,
+        page=1,
+        n=10,
+        **kwargs,
+    ):
+        calls.append((page, n))
+
+        papers = [
+            Paper(
+                id=f"ss-page-{i}",
+                source="semantic_scholar",
+                title=f"Semantic Scholar Page Paper {i}",
+                authors=["Test Author"],
+                journal="Test Journal",
+                year=2025,
+            )
+            for i in range(n)
+        ]
+
+        return papers, 1500
+
+    monkeypatch.setattr(
+        client.app.state,
+        "redis",
+        None,
+        raising=False,
+    )
+
+    monkeypatch.setattr(
+        "app.main.search_semantic_scholar",
+        fake_search_semantic_scholar,
+    )
+
+    response = client.get(
+        "/export/csv",
+        params={
+            "q": "semantic scholar page limit regression",
+            "source": "semantic_scholar",
+            "scope": "page",
+            "sort": "relevance",
+            "page": 1,
+            "n": 10,
+            "bulk_limit": 2000,
+        },
+    )
+
+    assert response.status_code == 200
+    assert calls == [(1, 10)]
+
+    rows = list(
+        csv.DictReader(io.StringIO(response.text))
+    )
+
+    assert len(rows) == 10
+
+    assert [row["ID"] for row in rows] == [
+        f"ss-page-{i}" for i in range(10)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("sort", "limit", "expected_status"),
+    [
+        ("relevance", 999, 200),
+        ("relevance", 1000, 200),
+        ("relevance", 1001, 422),
+        ("relevance", 2000, 422),
+        ("date_desc", 2000, 200),
+        ("date_asc", 2000, 200),
+    ],
+)
+def test_async_export_semantic_scholar_result_window(
+    client,
+    monkeypatch,
+    sort,
+    limit,
+    expected_status,
+):
+    from unittest.mock import AsyncMock
+
+    class FakeARQRedis:
+        def __init__(self):
+            self.hset = AsyncMock()
+            self.expire = AsyncMock()
+            self.enqueue_job = AsyncMock()
+
+    fake_redis = FakeARQRedis()
+
+    monkeypatch.setattr(
+        "app.main.ARQ_REDIS",
+        fake_redis,
+    )
+
+    response = client.post(
+        "/export/job",
+        params={
+            "q": "semantic scholar export limit regression",
+            "source": "semantic_scholar",
+            "sort": sort,
+            "fmt": "csv",
+            "limit": limit,
+        },
+    )
+
+    assert response.status_code == expected_status
+
+    if expected_status == 422:
+        assert "1000" in response.json()["detail"]
+
+        fake_redis.hset.assert_not_awaited()
+        fake_redis.expire.assert_not_awaited()
+        fake_redis.enqueue_job.assert_not_awaited()
+
+    else:
+        data = response.json()
+
+        assert data["status"] == "queued"
+        assert data["job_id"]
+
+        fake_redis.hset.assert_awaited_once()
+        fake_redis.expire.assert_awaited_once()
+        fake_redis.enqueue_job.assert_awaited_once()
+
+        mapping = fake_redis.hset.call_args.kwargs["mapping"]
+
+        assert mapping["limit"] == str(limit)
+        assert mapping["sort"] == sort
+
+        fake_redis.enqueue_job.assert_awaited_once_with(
+            "run_export_job",
+            job_id=data["job_id"],
+            _job_id=f"export:{data['job_id']}",
+        )

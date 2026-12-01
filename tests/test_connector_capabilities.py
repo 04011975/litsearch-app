@@ -151,3 +151,41 @@ def test_semantic_scholar_ui_sorts_include_all_modes():
         "date_desc",
         "date_asc",
     )
+
+
+@pytest.mark.parametrize("source", ["pubmed", "openalex"])
+def test_basic_paging_result_window_is_declared(source):
+    capabilities = get_search_mode_capabilities(source)
+
+    assert capabilities.max_result_window == 10_000
+
+
+@pytest.mark.parametrize(
+    ("source", "mode", "expected"),
+    [
+        ("pubmed", None, 10_000),
+        ("openalex", None, 10_000),
+        ("crossref", None, 10_000),
+        ("doaj", None, 1_000),
+        ("semantic_scholar", "relevance", 1_000),
+    ],
+)
+def test_get_required_result_window(source, mode, expected):
+    from app.connector_capabilities import get_required_result_window
+
+    assert get_required_result_window(source, mode) == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "mode"),
+    [
+        ("all", None),
+        ("europe_pmc", None),
+        ("semantic_scholar", "bulk"),
+    ],
+)
+def test_get_required_result_window_raises_when_missing(source, mode):
+    from app.connector_capabilities import get_required_result_window
+
+    with pytest.raises(ValueError, match="No result window declared"):
+        get_required_result_window(source, mode)

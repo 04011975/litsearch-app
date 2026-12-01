@@ -92,6 +92,10 @@ from app.services.pubmed_snapshot import (
     load_pubmed_snapshot,
 )
 
+from app.services.semantic_scholar_retrieval import (
+    collect_semantic_scholar_relevance,
+)
+
 from datetime import datetime
 
 from app.all_sources import (
@@ -108,6 +112,7 @@ from app.all_sources import (
 from app.connector_capabilities import (
     get_search_mode_capabilities,
     get_search_source_supported_sorts,
+    get_required_result_window,
 )
 
 from contextlib import asynccontextmanager
@@ -205,8 +210,8 @@ BULK_EXPORT_DEFAULT = int(os.getenv("BULK_EXPORT_DEFAULT", "500"))
 BULK_EXPORT_LIMIT = int(os.getenv("BULK_EXPORT_LIMIT", str(BULK_EXPORT_DEFAULT)))
 BULK_EXPORT_LIMIT = max(1, min(BULK_EXPORT_LIMIT, EXPORT_HARD_CAP))
 
-PUBMED_MAX_PAGEABLE_RESULTS = 10_000
-OPENALEX_BASIC_PAGING_LIMIT = 10_000
+PUBMED_MAX_PAGEABLE_RESULTS = get_required_result_window("pubmed")
+OPENALEX_BASIC_PAGING_LIMIT = get_required_result_window("openalex")
 OPENALEX_CACHE_TTL_S = 600
 OPENALEX_TENANT_RPM = 60
 OPENALEX_GLOBAL_RPM = 600
@@ -3454,7 +3459,28 @@ async def create_export_job(
     n = max(1, min(int(n), 50))
 
     ui_sort = normalize_all_sources_sort(sort)
+
+    if source == "semantic_scholar":
+        ss_mode, _ = all_sources_semantic_scholar_sort_mode(ui_sort)
+
+        if ss_mode == "relevance":
+            relevance_limit = get_required_result_window(
+                "semantic_scholar",
+                "relevance",
+            )
+
+            if limit > relevance_limit:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"Semantic Scholar relevance export is limited to the first "
+                        f"{relevance_limit} results. "
+                        "Use Most recent first or Oldest first for larger exports."
+                    ),
+                )
+
     mesh_norm = _normalize_mesh(mesh or "")
+
     year_min_i = _safe_int(year_min, None)
     year_max_i = _safe_int(year_max, None)
     has_abs_i = int(has_abstract or 0)
@@ -4077,10 +4103,23 @@ async def export(
             "on",
         }
 
-        if ss_mode == "relevance" and bulk_limit > 1000:
+        relevance_limit = get_required_result_window(
+            "semantic_scholar", "relevance"
+        )
+
+        if (
+            scope == "bulk"
+            and ss_mode == "relevance"
+            and bulk_limit > relevance_limit
+        ):
+
             raise HTTPException(
                 status_code=422,
-                detail="Semantic Scholar relevance export is limited to the first 1000 results. Use Most recent first or Oldest first for larger exports.",
+                detail=(
+                    f"Semantic Scholar relevance export is limited to the first "
+                    f"{relevance_limit} results. "
+                    "Use Most recent first or Oldest first for larger exports."
+                ),
             )
 
         try:
@@ -4189,7 +4228,7 @@ async def export(
 
                 if scope == "bulk":
                     cache_key = make_cache_key(
-                        "export:semantic_scholar:bulk",
+                        "export:semantic_scholar:relevance:bulk:v2",
                         {
                             "q": q,
                             "limit": bulk_limit,
@@ -4206,20 +4245,24 @@ async def export(
                             Paper.from_dict(d) for d in cached if isinstance(d, dict)
                         ]
                     else:
-                        out: list[Paper] = []
-                        page_i = 1
+                        async def fetch_relevance_page(
+                            page_i: int,
+                            page_size: int,
+                        ) -> tuple[list[Paper], int]:
+                            return await _run_sync(
+                                search_semantic_scholar,
+                                q,
+                                page=page_i,
+                                n=page_size,
+                                year_min=ss_year_min_i,
+                                year_max=ss_year_max_i,
+                                has_abstract=has_abstract_flag,
+                            )
 
-                        batch, _total = await _run_sync(
-                            search_semantic_scholar,
-                            q,
-                            page=1,
-                            n=bulk_limit,
-                            year_min=ss_year_min_i,
-                            year_max=ss_year_max_i,
-                            has_abstract=has_abstract_flag,
+                        papers = await collect_semantic_scholar_relevance(
+                            limit=bulk_limit,
+                            fetch_page=fetch_relevance_page,
                         )
-
-                        papers = (batch or [])[:bulk_limit]
 
                         if redis:
                             await cache_set_json(
