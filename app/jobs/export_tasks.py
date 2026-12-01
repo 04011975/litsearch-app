@@ -25,6 +25,7 @@ from arq.connections import ArqRedis
 from datetime import datetime, timezone
 
 from app.core.config import get_export_batch_size
+from app.connector_capabilities import get_required_result_window
 
 from app.core.export_logging import (
     log_export_job_started,
@@ -63,14 +64,20 @@ from app.connectors.doaj import doaj_search
 
 from dataclasses import dataclass
 
+from app.services.semantic_scholar_retrieval import (
+    collect_semantic_scholar_relevance,
+)
+
 logger = logging.getLogger("litsearch.export")
 
 EXPORT_DIR = os.getenv("EXPORT_DIR", "/app/exports")
 BULK_HARD_CAP = int(os.getenv("EXPORT_HARD_CAP", "2000"))
 
-PUBMED_HARD_CAP = 10_000
-OPENALEX_BASIC_PAGING_LIMIT = 10_000
-SEMANTIC_SCHOLAR_RELEVANCE_EXPORT_CAP = 1000
+PUBMED_HARD_CAP = get_required_result_window("pubmed")
+OPENALEX_BASIC_PAGING_LIMIT = get_required_result_window("openalex")
+SEMANTIC_SCHOLAR_RELEVANCE_EXPORT_CAP = get_required_result_window(
+    "semantic_scholar", "relevance"
+)
 
 SINGLE_EXPORT_SOURCES = {
     "pubmed",
@@ -1979,10 +1986,8 @@ async def _fetch_semantic_scholar_export_records(
     else:
         ss_mode_for_summary = "relevance"
 
-        batch_cap = max(1, min(int(os.getenv("SEMANTIC_SCHOLAR_EXPORT_BATCH_SIZE", "100")), 100))
         effective_limit = min(requested_limit, SEMANTIC_SCHOLAR_RELEVANCE_EXPORT_CAP)
         ss_effective_limit = effective_limit
-        page_i = 1
 
         if requested_limit > effective_limit:
             await set_job_progress(
@@ -2002,7 +2007,119 @@ async def _fetch_semantic_scholar_export_records(
                 },
             )
 
-        want = effective_limit
+        async def fetch_relevance_page(
+            page_i: int,
+            page_size: int,
+        ) -> tuple[list[Paper], int]:
+
+            ck = _cache_key(
+                "cache:semantic_scholar:relevance:export:v2",
+                {
+                    "q": q,
+                    "page": page_i,
+                    "n": page_size,
+                    "sort": "relevance",
+                    "year_min": year_min_i,
+                    "year_max": year_max_i,
+                    "has_abstract": bool(has_abstract_i),
+                },
+            )
+
+            cached = await _cache_get_json(r, ck)
+
+            if (
+                isinstance(cached, dict)
+                and isinstance(cached.get("papers"), list)
+                and isinstance(cached.get("total"), int)
+                and cached["total"] >= 0
+            ):
+                t0_ms = _now_ms()
+
+                batch = [
+                    _paper_from_dict_safe(d)
+                    for d in cached["papers"]
+                    if isinstance(d, dict)
+                ]
+
+                batch = normalize_papers(
+                    batch,
+                    source="semantic_scholar",
+                )
+
+                _log_fetch_timing(
+                    source="semantic_scholar",
+                    stage="relevance_cache_hit",
+                    started_ms=t0_ms,
+                    returned=len(batch),
+                    batch_size=page_size,
+                    page=page_i,
+                )
+
+                _mark_cache_hit(cache_stats, len(batch))
+
+                return batch, cached["total"]
+
+            await _throttle_or_sleep(
+                r,
+                f"rl:semantic_scholar:tenant:{tenant_id}:60s",
+                SS_TENANT_RPM,
+                60,
+                sleep_s=0.10,
+            )
+
+            await _throttle_or_sleep(
+                r,
+                "rl:semantic_scholar:global:60s",
+                SS_GLOBAL_RPM,
+                60,
+                sleep_s=0.10,
+            )
+
+            t0_ms = _now_ms()
+
+            with anyio.fail_after(call_timeout_s):
+                batch, total = await _run_sync(
+                    search_semantic_scholar,
+                    q,
+                    page=page_i,
+                    n=page_size,
+                    year_min=year_min_i,
+                    year_max=year_max_i,
+                    has_abstract=bool(has_abstract_i),
+                )
+
+            batch = batch or []
+
+            batch = normalize_papers(
+                batch,
+                source="semantic_scholar",
+            )
+
+            _log_fetch_timing(
+                source="semantic_scholar",
+                stage="relevance_api_fetch",
+                started_ms=t0_ms,
+                returned=len(batch),
+                batch_size=page_size,
+                page=page_i,
+            )
+
+            _mark_cache_miss(cache_stats, len(batch))
+
+            await _cache_set_json(
+                r,
+                ck,
+                {
+                    "papers": [
+                        _paper_to_dict_safe(p)
+                        for p in batch
+                    ],
+                    "total": total,
+                },
+                ttl_s,
+            )
+
+            return batch, total
 
         await set_job_progress(
             r,
@@ -2020,130 +2137,14 @@ async def _fetch_semantic_scholar_export_records(
             },
         )
 
-        await set_job_progress(
-            r,
-            job_id,
-            status="running",
-            source=source,
-            collected=0,
+        papers = await collect_semantic_scholar_relevance(
             limit=effective_limit,
-            phase="fetching",
-            message="Waiting for source API",
-            extra={
-                "mode": "relevance",
-                "requested_limit": requested_limit,
-                "effective_limit": effective_limit,
-            },
+            fetch_page=fetch_relevance_page,
         )
 
-        await _throttle_or_sleep(
-            r,
-            f"rl:semantic_scholar:tenant:{tenant_id}:60s",
-            SS_TENANT_RPM,
-            60,
-            sleep_s=0.10,
-        )
-
-        await _throttle_or_sleep(
-            r,
-            "rl:semantic_scholar:global:60s",
-            SS_GLOBAL_RPM,
-            60,
-            sleep_s=0.10,
-        )
-
-        ck = _cache_key(
-            "cache:semantic_scholar:export",
-            {
-                "q": q,
-                "page": 1,
-                "n": want,
-                "sort": "relevance",
-                "year_min": year_min_i,
-                "year_max": year_max_i,
-                "has_abstract": bool(has_abstract_i),
-            },
-        )
-
-        cached = await _cache_get_json(r, ck)
-
-        if cached and isinstance(cached.get("papers"), list):
-            t0_ms = _now_ms()
-
-            batch = [
-                _paper_from_dict_safe(d)
-                for d in cached["papers"]
-                if isinstance(d, dict)
-            ]
-
-            batch = normalize_papers(batch, source="semantic_scholar")
-
-            _log_fetch_timing(
-                source="semantic_scholar",
-                stage="relevance_cache_hit",
-                started_ms=t0_ms,
-                returned=len(batch),
-                batch_size=want,
-                page=1,
-            )
-
-            _mark_cache_hit(cache_stats, len(batch))
-
-        else:
-            t0_ms = _now_ms()
-
-            with anyio.fail_after(call_timeout_s):
-                batch, _total = await _run_sync(
-                    search_semantic_scholar,
-                    q,
-                    page=1,
-                    n=want,
-                    year_min=year_min_i,
-                    year_max=year_max_i,
-                    has_abstract=bool(has_abstract_i),
-                )
-
-            batch = batch or []
-            batch = normalize_papers(batch, source="semantic_scholar")
-
-            _log_fetch_timing(
-                source="semantic_scholar",
-                stage="relevance_api_fetch",
-                started_ms=t0_ms,
-                returned=len(batch),
-                batch_size=want,
-                page=1,
-            )
-
-            _mark_cache_miss(cache_stats, len(batch))
-
-            await _cache_set_json(
-                r,
-                ck,
-                {"papers": [_paper_to_dict_safe(p) for p in batch]},
-                ttl_s,
-            )
-
-        papers = []
-
-        for p in batch:
-            pid = (getattr(p, "id", "") or "").strip()
-
-            if not pid:
-                continue
-
-            if pid in seen_ids:
-                continue
-
-            seen_ids.add(pid)
-
+        for p in papers:
             if not getattr(p, "source", None) or getattr(p, "source") == "unknown":
                 p.source = "semantic_scholar"
-
-            papers.append(p)
-
-            if len(papers) >= effective_limit:
-                break
 
         await set_job_progress(
             r,

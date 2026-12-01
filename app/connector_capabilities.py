@@ -54,6 +54,7 @@ CONNECTOR_CAPABILITIES: dict[str, SearchSourceCapabilities] = {
                 supports_year_filter=True,
                 supports_abstract_filter=True,
                 supports_mesh_filter=True,
+                max_result_window=10_000,
             )
         },
     ),
@@ -86,6 +87,7 @@ CONNECTOR_CAPABILITIES: dict[str, SearchSourceCapabilities] = {
                 supports_year_filter=True,
                 supports_abstract_filter=True,
                 supports_mesh_filter=False,
+                max_result_window=10_000,
             )
         },
     ),
@@ -176,3 +178,18 @@ def get_search_source_supported_sorts(source: str) -> tuple[str, ...]:
                 supported_sorts.append(sort)
 
     return tuple(supported_sorts)
+
+
+def get_required_result_window(
+    source: str,
+    mode: str | None = None,
+) -> int:
+    capabilities = get_search_mode_capabilities(source, mode)
+    result_window = capabilities.max_result_window
+
+    if result_window is None:
+        raise ValueError(
+            f"No result window declared for source={source!r}, mode={mode!r}"
+        )
+
+    return result_window
