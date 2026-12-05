@@ -387,7 +387,7 @@
   {% else %}
     {% if next_url %}
       <a href="{{ next_url }}" {% if current_source == "semantic_scholar" %}class="ss-throttle-link"{% endif %}>Next</a>
-    {% elif total_pages and page < total_pages %}
+    {% elif not ss_bulk_mode and total_pages and page < total_pages %}
       <a
         href="/search?q={{ q|urlencode }}&source={{ current_source|urlencode }}&page={{ page + 1 }}&n={{ n }}&sort={{ sort|urlencode }}&year_min={{ year_min|urlencode }}&year_max={{ year_max|urlencode }}&has_abstract={{ has_abstract }}{% if current_source == 'semantic_scholar' and ss_token %}&token={{ ss_token|urlencode }}{% endif %}{% if current_source=='pubmed' %}&mesh={{ mesh|urlencode }}&mesh_mode={{ (mesh_mode or 'or')|urlencode }}{% endif %}"
         {% if current_source == "semantic_scholar" %}class="ss-throttle-link"{% endif %}
