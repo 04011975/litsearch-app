@@ -2914,10 +2914,32 @@ def test_all_sources_snapshot_id_is_preserved_in_navigation_and_export(
     )
 
     assert r.status_code == 200
+    assert r.context["snapshot_id"] == "snapshot-test-123"
 
-    assert "snapshot_id=snapshot-test-123" in r.text
+    next_link = next(
+        line for line in r.text.splitlines() if ">Next</a>" in line
+    )
 
-    assert "/export/csv" in r.text and "snapshot_id=snapshot-test-123" in r.text
+    last_link = next(
+        line for line in r.text.splitlines() if ">Last</a>" in line
+    )
+
+    assert "page=2" in next_link
+    assert "snapshot_id=snapshot-test-123" in next_link
+
+    assert "page=2" in last_link
+    assert "snapshot_id=snapshot-test-123" in last_link
+
+    csv_link = next(
+        line for line in r.text.splitlines() if 'href="/export/csv?' in line
+    )
+
+    ris_link = next(
+        line for line in r.text.splitlines() if 'href="/export/ris?' in line
+    )
+
+    assert "snapshot_id=snapshot-test-123" in csv_link
+    assert "snapshot_id=snapshot-test-123" in ris_link
 
 
 def test_all_sources_search_passes_mesh_mode(
@@ -2966,6 +2988,9 @@ def test_all_sources_previous_navigation_preserves_snapshot_id(
     monkeypatch,
 ):
     async def fake_build_all_source_results(**kwargs):
+        assert kwargs["snapshot_id"] == "snapshot-test-123"
+        assert kwargs["page"] == 2
+
         return {
             "papers": [
                 Paper(
@@ -3159,8 +3184,10 @@ def test_all_sources_goto_page_preserves_snapshot_id(
 
     goto_form = r.text.split('<form id="goto_form"', 1)[1].split("</form>", 1)[0]
 
-    assert 'name="snapshot_id"' in goto_form
-    assert 'value="snapshot-test-123"' in goto_form
+    assert (
+        '<input type="hidden" name="snapshot_id" '
+        'value="snapshot-test-123">'
+    ) in goto_form
 
 
 def test_doaj_previous_navigation_goes_to_previous_page(
