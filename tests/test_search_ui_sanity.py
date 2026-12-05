@@ -2075,6 +2075,103 @@ def test_semantic_scholar_relevance_previous_navigation(client, monkeypatch):
     assert "page=1" in r.text
 
 
+def test_semantic_scholar_relevance_page_beyond_result_window_is_clamped(
+    client, monkeypatch
+):
+    calls = []
+
+    def fake_semantic_scholar_search(*args, **kwargs):
+        calls.append(kwargs)
+
+        papers = [
+            Paper(
+                id=f"ss-{i}",
+                source="semantic_scholar",
+                title=f"Semantic Scholar paper {i}",
+                authors=["Tester A"],
+                journal="Test Journal",
+                year=2024,
+                abstract="Test abstract",
+                doi=None,
+                pmcid=None,
+                url=f"https://www.semanticscholar.org/paper/{i}",
+                mesh_terms=[],
+                has_full_text=False,
+            )
+            for i in range(5)
+        ]
+
+        return papers, 5000
+
+    monkeypatch.setattr(
+        "app.main.search_semantic_scholar",
+        fake_semantic_scholar_search,
+    )
+
+    r = client.get(
+        "/search",
+        params={
+            "q": "glioblastoma",
+            "source": "semantic_scholar",
+            "page": 201,
+            "n": 5,
+            "sort": "relevance",
+        },
+    )
+
+    assert r.status_code == 200
+    assert len(calls) == 1
+    assert calls[0]["page"] == 200
+    assert calls[0]["n"] == 5
+
+    assert (
+        'name="page"\n      value="200"\n      min="1"\n      max="200"'
+        in r.text
+    )
+    assert ">Next</a>" not in r.text
+    assert ">Previous</a>" in r.text
+
+    assert r.context["supports_last"] is False
+    assert ">Last</a>" not in r.text
+    assert r.context["last_url"] is None
+
+    assert r.context["total_count"] == 5000
+    assert r.context["total_pages"] == 200
+
+    from html import unescape
+    from urllib.parse import parse_qs, urlsplit
+    import re
+
+    assert int(r.context["page"]) == 200
+
+    export_links = re.findall(
+        r'href="(/export/(?:csv|ris)\?[^"]+)"',
+        r.text,
+    )
+
+    assert len(export_links) == 2
+
+    export_formats = set()
+
+    for link in export_links:
+        parsed_url = urlsplit(unescape(link))
+        params = parse_qs(parsed_url.query)
+
+        export_formats.add(parsed_url.path)
+
+        assert params["q"] == ["glioblastoma"]
+        assert params["source"] == ["semantic_scholar"]
+        assert params["scope"] == ["page"]
+        assert params["page"] == ["200"]
+        assert params["n"] == ["5"]
+        assert params["sort"] == ["relevance"]
+
+    assert export_formats == {
+        "/export/csv",
+        "/export/ris",
+    }
+
+
 def test_semantic_scholar_relevance_disables_year_filter(client, monkeypatch):
     def fake_semantic_scholar_search(*args, **kwargs):
         return [], 0
@@ -2112,6 +2209,102 @@ def test_semantic_scholar_relevance_disables_year_filter(client, monkeypatch):
     assert year_max_input is not None
     assert "disabled" in year_min_input.group(0)
     assert "disabled" in year_max_input.group(0)
+
+
+def test_semantic_scholar_bulk_page_beyond_relevance_window_is_not_clamped(
+    client, monkeypatch
+):
+    calls = []
+
+    def fake_semantic_scholar_bulk_search(*args, **kwargs):
+        calls.append(kwargs)
+
+        papers = [
+            Paper(
+                id=f"ss-bulk-{i}",
+                source="semantic_scholar",
+                title=f"Semantic Scholar bulk paper {i}",
+                authors=["Tester A"],
+                journal="Test Journal",
+                year=2024,
+                abstract="Test abstract",
+                doi=None,
+                pmcid=None,
+                url=f"https://www.semanticscholar.org/paper/{i}",
+                mesh_terms=[],
+                has_full_text=False,
+            )
+            for i in range(5)
+        ]
+
+        return papers, 5000, "next-page-token"
+
+    monkeypatch.setattr(
+        "app.main.search_semantic_scholar_bulk",
+        fake_semantic_scholar_bulk_search,
+    )
+
+    r = client.get(
+        "/search",
+        params={
+            "q": "glioblastoma",
+            "source": "semantic_scholar",
+            "page": 201,
+            "n": 5,
+            "sort": "date_desc",
+            "token": "current-page-token",
+        },
+    )
+
+    assert r.status_code == 200
+    assert len(calls) == 1
+    assert calls[0]["n"] == 5
+    assert calls[0]["token"] == "current-page-token"
+
+    assert int(r.context["page"]) == 201
+    assert r.context["total_count"] == 5000
+    assert r.context["total_pages"] == 1000
+
+    assert r.context["supports_last"] is False
+    assert r.context["last_url"] is None
+    assert ">Last</a>" not in r.text
+
+    assert r.context["next_url"] is not None
+    assert "page=202" in r.context["next_url"]
+    assert "token=next-page-token" in r.context["next_url"]
+    assert ">Next</a>" in r.text
+
+    from html import unescape
+    from urllib.parse import parse_qs, urlsplit
+    import re
+
+    export_links = re.findall(
+        r'href="(/export/(?:csv|ris)\?[^"]+)"',
+        r.text,
+    )
+
+    assert len(export_links) == 2
+
+    export_formats = set()
+
+    for link in export_links:
+        parsed_url = urlsplit(unescape(link))
+        params = parse_qs(parsed_url.query)
+
+        export_formats.add(parsed_url.path)
+
+        assert params["q"] == ["glioblastoma"]
+        assert params["source"] == ["semantic_scholar"]
+        assert params["scope"] == ["page"]
+        assert params["page"] == ["201"]
+        assert params["n"] == ["5"]
+        assert params["sort"] == ["date_desc"]
+        assert params["token"] == ["current-page-token"]
+
+    assert export_formats == {
+        "/export/csv",
+        "/export/ris",
+    }
 
 
 def test_semantic_scholar_bulk_enables_year_filter(client, monkeypatch):
