@@ -8,6 +8,7 @@ from typing import Any
 
 import requests
 
+from app.connector_capabilities import get_required_result_window
 from app.models.paper import Paper
 
 from app.redis_client import make_sync_redis
@@ -312,10 +313,21 @@ def search_semantic_scholar(
     n = max(1, min(int(n), MAX_PAGE_SIZE))
     offset = (page - 1) * n
 
+    result_window = get_required_result_window(
+        "semantic_scholar",
+        "relevance",
+    )
+
+    if offset >= result_window:
+        raise SemanticScholarError(
+            f"Semantic Scholar relevance offset {offset} "
+            f"is outside the result window of {result_window} results."
+        )
+
     params = {
         "query": q,
         "offset": offset,
-        "limit": n,
+        "limit": min(n, result_window - offset),
         "fields": SEARCH_FIELDS,
     }
 

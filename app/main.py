@@ -1194,6 +1194,7 @@ def _template_base_context(
         "n": n,
         "page": page,
         "sort": sort,  # UI sort token (relevance/date_desc/date_asc)
+        "ss_mode": (mode or "relevance") if source == "semantic_scholar" else "relevance",
         "supported_sorts": get_search_source_supported_sorts(source),
         "supports_year_filter": capabilities.supports_year_filter,
         "supports_abstract_filter": capabilities.supports_abstract_filter,
@@ -2952,6 +2953,19 @@ async def search(
     if source == "semantic_scholar":
         page_i = max(1, int(page))
 
+        capabilities = get_search_mode_capabilities(
+            "semantic_scholar",
+            ss_mode,
+        )
+
+        max_page = _max_page_for_result_window(
+            int(n),
+            capabilities.max_result_window,
+        )
+
+        if max_page is not None:
+            page_i = min(page_i, max_page)
+
         has_abstract_flag = str(has_abstract).strip().lower() in {
             "1",
             "true",
@@ -3050,7 +3064,15 @@ async def search(
             _paper_to_dict(p, source="semantic_scholar") for p in (ss_papers or [])
         ]
 
-        total_pages = max(1, math.ceil(int(total_count or 0) / int(n)))
+        pageable_count = _pageable_count(
+            total_count,
+            capabilities.max_result_window,
+        )
+
+        total_pages = max(
+            1,
+            math.ceil(pageable_count / int(n)),
+        )
 
         previous_url = None
         if ss_mode == "relevance" and page_i > 1:
@@ -3152,7 +3174,7 @@ async def search(
                     "has_abstract": has_abstract,
                 },
             )
-            if total_pages > 1
+            if capabilities.supports_last and total_pages > 1
             else None
         )
 

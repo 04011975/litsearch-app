@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from app.connector_capabilities import get_required_result_window
+
 @dataclass(frozen=True)
 class ExportRequestParams:
     q: str
@@ -80,6 +82,24 @@ def validate_export_request_params(
 
     if params.source not in allowed_sources:
         raise ValueError(f"Unknown source: {params.source}")
+
+    if (
+        params.source == "semantic_scholar"
+        and params.scope == "page"
+        and params.sort == "relevance"
+    ):
+        result_window = get_required_result_window(
+            "semantic_scholar",
+            "relevance",
+        )
+
+        offset = (params.page - 1) * params.n
+
+        if offset >= result_window:
+            raise ValueError(
+                f"Semantic Scholar relevance offset {offset} "
+                f"is outside the result window of {result_window} results."
+            )
 
     year_min_i = safe_int(params.year_min, None)
     year_max_i = safe_int(params.year_max, None)

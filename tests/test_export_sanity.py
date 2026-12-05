@@ -1326,9 +1326,22 @@ def test_export_semantic_scholar_chronological_bulk_preserves_cache(
     ]
 
 
+@pytest.mark.parametrize(
+    "page,n",
+    [
+        (1, 10),
+        (200, 5),
+        (34, 30),
+        (1000, 1),
+    ],
+)
+
+
 def test_export_semantic_scholar_relevance_page_ignores_bulk_limit(
     client,
     monkeypatch,
+    page,
+    n,
 ):
     import csv
     import io
@@ -1336,6 +1349,8 @@ def test_export_semantic_scholar_relevance_page_ignores_bulk_limit(
     from app.models.paper import Paper
 
     calls = []
+
+    expected_count = min(n, 1000 - (page - 1) * n)
 
     def fake_search_semantic_scholar(
         q,
@@ -1354,7 +1369,7 @@ def test_export_semantic_scholar_relevance_page_ignores_bulk_limit(
                 journal="Test Journal",
                 year=2025,
             )
-            for i in range(n)
+            for i in range(expected_count)
         ]
 
         return papers, 1500
@@ -1378,23 +1393,190 @@ def test_export_semantic_scholar_relevance_page_ignores_bulk_limit(
             "source": "semantic_scholar",
             "scope": "page",
             "sort": "relevance",
-            "page": 1,
-            "n": 10,
+            "page": page,
+            "n": n,
             "bulk_limit": 2000,
         },
     )
 
     assert response.status_code == 200
-    assert calls == [(1, 10)]
+    assert calls == [(page, n)]
 
     rows = list(
         csv.DictReader(io.StringIO(response.text))
     )
 
-    assert len(rows) == 10
+    assert len(rows) == expected_count
 
     assert [row["ID"] for row in rows] == [
-        f"ss-page-{i}" for i in range(10)
+        f"ss-page-{i}" for i in range(expected_count)
+    ]
+
+@pytest.mark.parametrize("cached", [False, True])
+@pytest.mark.parametrize(
+    "page,n",
+    [
+        (201, 5),
+        (35, 30),
+    ],
+)
+def test_export_semantic_scholar_relevance_page_rejects_invalid_offset(
+    client,
+    monkeypatch,
+    page,
+    n,
+    cached,
+):
+    from unittest.mock import AsyncMock, Mock
+
+    from app.models.paper import Paper
+
+    cached_papers = [
+        Paper(
+            id="ss-cached-1",
+            source="semantic_scholar",
+            title="Cached Semantic Scholar Paper",
+            authors=["Test Author"],
+            journal="Test Journal",
+            year=2025,
+        ).to_dict()
+    ]
+
+    fake_cache_get = AsyncMock(
+        return_value=cached_papers if cached else None
+    )
+
+    fake_search = Mock(return_value=([], 1500))
+
+    monkeypatch.setattr(
+        client.app.state,
+        "redis",
+        object(),
+        raising=False,
+    )
+
+    monkeypatch.setattr(
+        "app.main.cache_get_json",
+        fake_cache_get,
+    )
+
+    monkeypatch.setattr(
+        "app.main.cache_set_json",
+        AsyncMock(),
+    )
+
+    monkeypatch.setattr(
+        "app.main.search_semantic_scholar",
+        fake_search,
+    )
+
+    response = client.get(
+        "/export/csv",
+        params={
+            "q": "semantic scholar invalid page regression",
+            "source": "semantic_scholar",
+            "scope": "page",
+            "sort": "relevance",
+            "page": page,
+            "n": n,
+        },
+    )
+
+    assert response.status_code == 422
+
+    fake_cache_get.assert_not_called()
+    fake_search.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "sort,expected_api_sort",
+    [
+        ("date_desc", "publicationDate:desc"),
+        ("date_asc", "publicationDate:asc"),
+    ],
+)
+def test_export_semantic_scholar_chronological_page_beyond_relevance_window(
+    client,
+    monkeypatch,
+    sort,
+    expected_api_sort,
+):
+    import csv
+    import io
+
+    from unittest.mock import Mock
+    from app.models.paper import Paper
+
+    papers = [
+        Paper(
+            id=f"ss-chronological-{i}",
+            source="semantic_scholar",
+            title=f"Chronological Paper {i}",
+            authors=["Test Author"],
+            journal="Test Journal",
+            year=2025,
+        )
+        for i in range(5)
+    ]
+
+    fake_bulk_search = Mock(
+        return_value=(papers, 5000, "next-page-token")
+    )
+
+    fake_relevance_search = Mock()
+
+    monkeypatch.setattr(
+        client.app.state,
+        "redis",
+        None,
+        raising=False,
+    )
+
+    monkeypatch.setattr(
+        "app.main.search_semantic_scholar_bulk",
+        fake_bulk_search,
+    )
+
+    monkeypatch.setattr(
+        "app.main.search_semantic_scholar",
+        fake_relevance_search,
+    )
+
+    response = client.get(
+        "/export/csv",
+        params={
+            "q": "semantic scholar chronological page regression",
+            "source": "semantic_scholar",
+            "scope": "page",
+            "sort": sort,
+            "page": 201,
+            "n": 5,
+            "token": "current-page-token",
+        },
+    )
+
+    assert response.status_code == 200
+
+    fake_bulk_search.assert_called_once_with(
+        "semantic scholar chronological page regression",
+        n=5,
+        token="current-page-token",
+        sort=expected_api_sort,
+        year_min=None,
+        year_max=None,
+        has_abstract=False,
+    )
+
+    fake_relevance_search.assert_not_called()
+
+    rows = list(
+        csv.DictReader(io.StringIO(response.text))
+    )
+
+    assert len(rows) == 5
+
+    assert [row["ID"] for row in rows] == [
+        paper.id for paper in papers
     ]
 
 
