@@ -2348,6 +2348,65 @@ def test_semantic_scholar_bulk_enables_year_filter(client, monkeypatch):
     assert "disabled" not in year_max_input.group(0)
 
 
+def test_semantic_scholar_bulk_without_next_token_disables_next_navigation(
+    client, monkeypatch
+):
+    calls = []
+
+    def fake_semantic_scholar_bulk_search(*args, **kwargs):
+        calls.append(kwargs)
+
+        papers = [
+            Paper(
+                id=f"ss-bulk-final-{i}",
+                source="semantic_scholar",
+                title=f"Semantic Scholar bulk paper {i}",
+                authors=["Tester A"],
+                journal="Test Journal",
+                year=2024,
+                abstract="Test abstract",
+                doi=None,
+                pmcid=None,
+                url=f"https://www.semanticscholar.org/paper/{i}",
+                mesh_terms=[],
+                has_full_text=False,
+            )
+            for i in range(5)
+        ]
+
+        return papers, 100, None
+
+    monkeypatch.setattr(
+        "app.main.search_semantic_scholar_bulk",
+        fake_semantic_scholar_bulk_search,
+    )
+
+    r = client.get(
+        "/search",
+        params={
+            "q": "glioblastoma",
+            "source": "semantic_scholar",
+            "page": 2,
+            "n": 5,
+            "sort": "date_desc",
+            "token": "current-page-token",
+        },
+    )
+
+    assert r.status_code == 200
+    assert len(calls) == 1
+    assert calls[0]["token"] == "current-page-token"
+
+    assert r.context["ss_mode"] == "bulk"
+    assert int(r.context["page"]) == 2
+    assert r.context["total_count"] == 100
+    assert r.context["total_pages"] == 20
+    assert r.context["next_url"] is None
+
+    assert ">Next</a>" not in r.text
+    assert '<span class="muted">Next</span>' in r.text
+
+
 def test_semantic_scholar_bulk_previous_navigation_uses_cached_token(
     client, monkeypatch
 ):
