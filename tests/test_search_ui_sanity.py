@@ -3637,12 +3637,16 @@ def test_openalex_search_passes_abstract_filter(client, monkeypatch):
             "page": 1,
             "n": 5,
             "sort": "relevance",
+            "year_min": "2020",
+            "year_max": "2025",
             "has_abstract": 1,
         },
     )
 
     assert r.status_code == 200
     assert len(calls) == 1
+    assert calls[0]["year_min"] == 2020
+    assert calls[0]["year_max"] == 2025
     assert calls[0]["has_abstract"] is True
 
 
