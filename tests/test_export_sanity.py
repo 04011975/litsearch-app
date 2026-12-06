@@ -1653,3 +1653,62 @@ def test_async_export_semantic_scholar_result_window(
             job_id=data["job_id"],
             _job_id=f"export:{data['job_id']}",
         )
+
+
+@pytest.mark.parametrize(
+    "source,requested_sort,expected_sort",
+    [
+        ("pubmed", "date_asc", "relevance"),
+        ("pubmed", "date_desc", "date_desc"),
+        ("pubmed", "relevance", "relevance"),
+        ("europe_pmc", "date_asc", "relevance"),
+        ("europe_pmc", "date_desc", "relevance"),
+        ("europe_pmc", "relevance", "relevance"),
+        ("doaj", "date_asc", "relevance"),
+        ("doaj", "date_desc", "relevance"),
+        ("doaj", "relevance", "relevance"),
+    ],
+)
+def test_async_export_source_sort_validation(
+    client,
+    monkeypatch,
+    source,
+    requested_sort,
+    expected_sort,
+):
+    from unittest.mock import AsyncMock
+
+    class FakeARQRedis:
+        def __init__(self):
+            self.hset = AsyncMock()
+            self.expire = AsyncMock()
+            self.enqueue_job = AsyncMock()
+
+    fake_redis = FakeARQRedis()
+
+    monkeypatch.setattr(
+        "app.main.ARQ_REDIS",
+        fake_redis,
+    )
+
+    response = client.post(
+        "/export/job",
+        params={
+            "q": "async export sort validation regression",
+            "source": source,
+            "sort": requested_sort,
+            "fmt": "csv",
+            "limit": 100,
+        },
+    )
+
+    assert response.status_code == 200
+
+    fake_redis.hset.assert_awaited_once()
+
+    mapping = fake_redis.hset.call_args.kwargs["mapping"]
+
+    assert mapping["source"] == source
+    assert mapping["sort"] == expected_sort
+
+    fake_redis.enqueue_job.assert_awaited_once()

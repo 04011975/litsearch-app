@@ -3482,7 +3482,14 @@ async def create_export_job(
 
     ui_sort = normalize_all_sources_sort(sort)
 
+    if source in {"pubmed", "europe_pmc", "crossref", "doaj"}:
+        capabilities = get_search_mode_capabilities(source)
+
+        if ui_sort not in capabilities.supported_sorts:
+            ui_sort = "relevance"
+
     if source == "semantic_scholar":
+
         ss_mode, _ = all_sources_semantic_scholar_sort_mode(ui_sort)
 
         if ss_mode == "relevance":
