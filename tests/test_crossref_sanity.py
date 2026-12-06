@@ -214,3 +214,45 @@ def test_crossref_search_default_uses_general_query(mock_get):
 
     assert params["query"] == "machine learning cancer"
     assert "query.title" not in params
+
+
+@pytest.mark.parametrize(
+    "sort, expected_sort, expected_order",
+    [
+        ("relevance", None, None),
+        ("date_desc", "published", "desc"),
+        ("date_asc", "published", "asc"),
+    ],
+)
+@patch("app.connectors.crossref.requests.get")
+def test_crossref_search_sort_mapping(
+    mock_get,
+    sort,
+    expected_sort,
+    expected_order,
+):
+    response = Mock()
+    response.status_code = 200
+    response.json.return_value = {
+        "message": {
+            "total-results": 0,
+            "items": [],
+        }
+    }
+    mock_get.return_value = response
+
+    crossref_search(
+        "cancer",
+        page=1,
+        n=10,
+        sort=sort,
+    )
+
+    params = mock_get.call_args.kwargs["params"]
+
+    if expected_sort is None:
+        assert "sort" not in params
+        assert "order" not in params
+    else:
+        assert params["sort"] == expected_sort
+        assert params["order"] == expected_order
