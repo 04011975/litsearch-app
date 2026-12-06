@@ -37,6 +37,11 @@ async def test_openalex_search_date_sort_returns_results():
     assert total >= 0
     assert papers
 
+    years = [p.year for p in papers if p.year is not None]
+
+    assert len(years) >= 2
+    assert years == sorted(years, reverse=True)
+
 
 @pytest.mark.integration
 @pytest.mark.anyio

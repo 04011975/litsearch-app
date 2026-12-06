@@ -152,7 +152,16 @@ async def test_pubmed_date_desc_is_recent_firstish():
     years = [p.year for p in papers if p.year is not None]
 
     assert years
-    assert max(years) >= min(years)
+
+    returned_pmids = [p.id for p in papers]
+    returned_pmid_set = set(returned_pmids)
+
+    expected_pmids = [
+        pmid for pmid in res.pmids[:10]
+        if pmid in returned_pmid_set
+    ]
+
+    assert returned_pmids == expected_pmids
 
 def test_pubmed_preserves_future_publication_year():
     import xml.etree.ElementTree as ET
