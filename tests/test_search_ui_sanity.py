@@ -782,7 +782,11 @@ def test_pubmed_search_page_has_results(client):
 
 
 def test_pubmed_mesh_mode_preserved_in_html(client, monkeypatch):
+    calls = []
+
     async def fake_pubmed_search_page(*args, **kwargs):
+        calls.append(args[0])
+
         class FakeRes:
             pmids = ["12345"]
             count = 1
@@ -832,6 +836,13 @@ def test_pubmed_mesh_mode_preserved_in_html(client, monkeypatch):
     assert "MeSH: OR" in r.text
     assert 'value="Humans|Adolescent"' in r.text
 
+    assert len(calls) == 1
+    assert calls[0] == (
+        '(cancer) AND '
+        '("2020"[Date - Publication] : "2022"[Date - Publication]) AND '
+        'hasabstract[text] AND '
+        '("Humans"[MeSH Terms] OR "Adolescent"[MeSH Terms])'
+    )
 
 def test_pubmed_unsupported_date_asc_falls_back_to_relevance(client, monkeypatch):
     received_sorts = []
