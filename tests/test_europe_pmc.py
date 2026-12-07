@@ -242,3 +242,23 @@ def test_epmc_cursor_call_returns_search_result(monkeypatch):
     assert captured["n"] == 10
     assert captured["cursor"] == "*"
     assert captured["sort"] == "relevance"
+
+
+def test_build_epmc_query_combines_literature_search_filters():
+    from app.connectors.europe_pmc import _build_epmc_query
+
+    query = _build_epmc_query(
+        "cancer",
+        year_min=2020,
+        year_max=2025,
+        has_abstract=1,
+        mesh="Humans|Adolescent",
+        mesh_mode="or",
+    )
+
+    assert query == (
+        '(cancer) AND '
+        'PUB_YEAR:[2020 TO 2025] AND '
+        'HAS_ABSTRACT:Y AND '
+        '(MESH:"Humans" OR MESH:"Adolescent")'
+    )

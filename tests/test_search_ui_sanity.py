@@ -1275,8 +1275,10 @@ def test_europe_pmc_search_passes_mesh_mode(
     monkeypatch,
 ):
     captured_kwargs = {}
+    calls = []
 
     async def fake_europe_pmc_search(*args, **kwargs):
+        calls.append(args)
         captured_kwargs.update(kwargs)
         return [], 0, None
 
@@ -1292,6 +1294,9 @@ def test_europe_pmc_search_passes_mesh_mode(
             "source": "europe_pmc",
             "n": 10,
             "sort": "relevance",
+            "year_min": "2020",
+            "year_max": "2025",
+            "has_abstract": "1",
             "mesh": "Humans|Adolescent",
             "mesh_mode": "and",
         },
@@ -1300,6 +1305,13 @@ def test_europe_pmc_search_passes_mesh_mode(
     assert r.status_code == 200
     assert captured_kwargs["mesh"] == "Humans|Adolescent"
     assert captured_kwargs["mesh_mode"] == "and"
+    assert len(calls) == 1
+    assert calls[0] == ("cancer",)
+    assert captured_kwargs["n"] == 100
+    assert captured_kwargs["sort"] == "relevance"
+    assert captured_kwargs["year_min"] == 2020
+    assert captured_kwargs["year_max"] == 2025
+    assert captured_kwargs["has_abstract"] == 1
 
 
 def test_europe_pmc_search_passes_mesh_mode_to_template_context(
