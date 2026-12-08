@@ -57,6 +57,15 @@ def test_doaj_search_renders_results(mock_doaj_search) -> None:
     assert f"/paper/doaj/{DOAJ_ID}" in response.text
     assert "Open in DOAJ" in response.text
 
+    mock_doaj_search.assert_called_once_with(
+        "machine learning cancer",
+        page=1,
+        n=20,
+        year_min=None,
+        year_max=None,
+        has_abstract=False,
+    )
+
 
 @patch("app.main.doaj_search")
 def test_doaj_search_empty_query_does_not_call_connector(mock_doaj_search) -> None:
