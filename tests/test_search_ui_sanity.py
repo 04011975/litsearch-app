@@ -2196,7 +2196,10 @@ def test_semantic_scholar_relevance_page_beyond_result_window_is_clamped(
 
 
 def test_semantic_scholar_relevance_disables_year_filter(client, monkeypatch):
+    calls = []
+
     def fake_semantic_scholar_search(*args, **kwargs):
+        calls.append((args, kwargs))
         return [], 0
 
     monkeypatch.setattr(
@@ -2212,6 +2215,9 @@ def test_semantic_scholar_relevance_disables_year_filter(client, monkeypatch):
             "page": 1,
             "n": 5,
             "sort": "relevance",
+            "year_min": "2020",
+            "year_max": "2025",
+            "has_abstract": "1",
         },
     )
 
@@ -2232,6 +2238,17 @@ def test_semantic_scholar_relevance_disables_year_filter(client, monkeypatch):
     assert year_max_input is not None
     assert "disabled" in year_min_input.group(0)
     assert "disabled" in year_max_input.group(0)
+
+    assert len(calls) == 1
+
+    args, kwargs = calls[0]
+
+    assert args == ("glioblastoma",)
+    assert kwargs["page"] == 1
+    assert kwargs["n"] == 5
+    assert kwargs["has_abstract"] is True
+    assert kwargs["year_min"] is None
+    assert kwargs["year_max"] is None
 
 
 def test_semantic_scholar_bulk_page_beyond_relevance_window_is_not_clamped(
@@ -2331,7 +2348,10 @@ def test_semantic_scholar_bulk_page_beyond_relevance_window_is_not_clamped(
 
 
 def test_semantic_scholar_bulk_enables_year_filter(client, monkeypatch):
+    calls = []
+
     def fake_semantic_scholar_bulk(*args, **kwargs):
+        calls.append((args, kwargs))
         return [], 0, None
 
     monkeypatch.setattr(
@@ -2349,6 +2369,7 @@ def test_semantic_scholar_bulk_enables_year_filter(client, monkeypatch):
             "sort": "date_desc",
             "year_min": "2020",
             "year_max": "2025",
+            "has_abstract": "1",
         },
     )
 
@@ -2369,6 +2390,18 @@ def test_semantic_scholar_bulk_enables_year_filter(client, monkeypatch):
     assert year_max_input is not None
     assert "disabled" not in year_min_input.group(0)
     assert "disabled" not in year_max_input.group(0)
+
+    assert len(calls) == 1
+
+    args, kwargs = calls[0]
+
+    assert args == ("glioblastoma",)
+    assert kwargs["n"] == 5
+    assert kwargs["token"] is None
+    assert kwargs["sort"] == "publicationDate:desc"
+    assert kwargs["year_min"] == 2020
+    assert kwargs["year_max"] == 2025
+    assert kwargs["has_abstract"] is True
 
 
 def test_semantic_scholar_bulk_without_next_token_disables_next_navigation(

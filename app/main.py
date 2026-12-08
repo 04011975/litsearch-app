@@ -2973,8 +2973,16 @@ async def search(
             "on",
         }
 
-        ss_year_min_i = _safe_int(year_min, None)
-        ss_year_max_i = _safe_int(year_max, None)
+        ss_year_min_i = (
+            _safe_int(year_min, None)
+            if capabilities.supports_year_filter
+            else None
+        )
+        ss_year_max_i = (
+            _safe_int(year_max, None)
+            if capabilities.supports_year_filter
+            else None
+        )
 
         try:
             if ss_mode == "bulk":
