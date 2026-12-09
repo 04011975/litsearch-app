@@ -262,3 +262,274 @@ def test_build_epmc_query_combines_literature_search_filters():
         'HAS_ABSTRACT:Y AND '
         '(MESH:"Humans" OR MESH:"Adolescent")'
     )
+
+
+def test_europe_pmc_fetch_detail_retries_after_read_timeout(monkeypatch):
+    from unittest.mock import Mock
+
+    import requests
+
+    import app.connectors.europe_pmc as europe_pmc
+
+    response = Mock()
+    response.content = b"response"
+    response.json.return_value = {
+        "resultList": {
+            "result": [
+                {
+                    "id": "12345678",
+                    "source": "MED",
+                    "pmid": "12345678",
+                    "title": "Europe PMC retry test",
+                    "pubYear": "2025",
+                }
+            ]
+        }
+    }
+
+    mock_get = Mock(
+        side_effect=[
+            requests.exceptions.ReadTimeout(
+                "Temporary Europe PMC timeout"
+            ),
+            response,
+        ]
+    )
+    mock_sleep = Mock()
+
+    monkeypatch.setattr(
+        europe_pmc.requests,
+        "get",
+        mock_get,
+    )
+    monkeypatch.setattr(
+        europe_pmc.time,
+        "sleep",
+        mock_sleep,
+    )
+
+    paper = europe_pmc.europe_pmc_fetch_detail("12345678")
+
+    assert paper is not None
+    assert paper.id == "12345678"
+    assert paper.title == "Europe PMC retry test"
+    assert mock_get.call_count == 2
+    mock_sleep.assert_called_once_with(0.5)
+
+
+def test_europe_pmc_fetch_detail_retries_temporary_http_errors(
+    monkeypatch,
+):
+    from unittest.mock import Mock
+
+    import requests
+
+    import app.connectors.europe_pmc as europe_pmc
+
+    for status_code in (429, 500, 502, 503, 504):
+        error_response = Mock()
+        error_response.status_code = status_code
+        error_response.raise_for_status.side_effect = (
+            requests.exceptions.HTTPError(
+                f"Temporary HTTP error {status_code}",
+                response=error_response,
+            )
+        )
+
+        success_response = Mock()
+        success_response.content = b"response"
+        success_response.json.return_value = {
+            "resultList": {
+                "result": [
+                    {
+                        "id": "12345678",
+                        "source": "MED",
+                        "pmid": "12345678",
+                        "title": "Europe PMC HTTP retry test",
+                        "pubYear": "2025",
+                    }
+                ]
+            }
+        }
+
+        mock_get = Mock(
+            side_effect=[
+                error_response,
+                success_response,
+            ]
+        )
+        mock_sleep = Mock()
+
+        monkeypatch.setattr(
+            europe_pmc.requests,
+            "get",
+            mock_get,
+        )
+        monkeypatch.setattr(
+            europe_pmc.time,
+            "sleep",
+            mock_sleep,
+        )
+
+        paper = europe_pmc.europe_pmc_fetch_detail(
+            "12345678"
+        )
+
+        assert paper is not None, status_code
+        assert paper.id == "12345678"
+        assert paper.title == "Europe PMC HTTP retry test"
+        assert mock_get.call_count == 2
+        mock_sleep.assert_called_once_with(0.75)
+
+
+def test_europe_pmc_fetch_detail_stops_after_retry(monkeypatch):
+    from unittest.mock import Mock
+
+    import pytest
+    import requests
+
+    import app.connectors.europe_pmc as europe_pmc
+
+    for raise_on_error in (False, True):
+        first_error = requests.exceptions.ReadTimeout(
+            "First Europe PMC timeout"
+        )
+        final_error = requests.exceptions.ReadTimeout(
+            "Final Europe PMC timeout"
+        )
+
+        mock_get = Mock(
+            side_effect=[first_error, final_error]
+        )
+        mock_sleep = Mock()
+
+        monkeypatch.setattr(
+            europe_pmc.requests,
+            "get",
+            mock_get,
+        )
+        monkeypatch.setattr(
+            europe_pmc.time,
+            "sleep",
+            mock_sleep,
+        )
+
+        if raise_on_error:
+            with pytest.raises(
+                requests.exceptions.ReadTimeout,
+                match="Final Europe PMC timeout",
+            ) as exc_info:
+                europe_pmc.europe_pmc_fetch_detail(
+                    "12345678",
+                    raise_on_error=True,
+                )
+
+            assert exc_info.value is final_error
+        else:
+            result = europe_pmc.europe_pmc_fetch_detail(
+                "12345678"
+            )
+
+            assert result is None
+
+        assert mock_get.call_count == 2
+        mock_sleep.assert_called_once_with(0.5)
+
+
+def test_europe_pmc_fetch_detail_does_not_retry_permanent_http_errors(
+    monkeypatch,
+):
+    from unittest.mock import Mock
+
+    import pytest
+    import requests
+
+    import app.connectors.europe_pmc as europe_pmc
+
+    for status_code in (400, 401, 403, 404):
+        for raise_on_error in (False, True):
+            error_response = Mock()
+            error_response.status_code = status_code
+
+            error = requests.exceptions.HTTPError(
+                f"HTTP error {status_code}",
+                response=error_response,
+            )
+
+            error_response.raise_for_status.side_effect = error
+
+            mock_get = Mock(return_value=error_response)
+            mock_sleep = Mock()
+
+            monkeypatch.setattr(
+                europe_pmc.requests,
+                "get",
+                mock_get,
+            )
+            monkeypatch.setattr(
+                europe_pmc.time,
+                "sleep",
+                mock_sleep,
+            )
+
+            if raise_on_error:
+                with pytest.raises(
+                    requests.exceptions.HTTPError
+                ) as exc_info:
+                    europe_pmc.europe_pmc_fetch_detail(
+                        "12345678",
+                        raise_on_error=True,
+                    )
+
+                assert exc_info.value is error
+            else:
+                result = europe_pmc.europe_pmc_fetch_detail(
+                    "12345678"
+                )
+
+                assert result is None
+
+            assert mock_get.call_count == 1
+            mock_sleep.assert_not_called()
+
+
+def test_europe_pmc_fetch_detail_does_not_retry_missing_publication(
+    monkeypatch,
+):
+    from unittest.mock import Mock
+
+    import app.connectors.europe_pmc as europe_pmc
+
+    for raise_on_error in (False, True):
+        response = Mock()
+        response.status_code = 200
+        response.content = b"response"
+        response.json.return_value = {
+            "hitCount": 0,
+            "resultList": {
+                "result": []
+            },
+        }
+
+        mock_get = Mock(return_value=response)
+        mock_sleep = Mock()
+
+        monkeypatch.setattr(
+            europe_pmc.requests,
+            "get",
+            mock_get,
+        )
+        monkeypatch.setattr(
+            europe_pmc.time,
+            "sleep",
+            mock_sleep,
+        )
+
+        result = europe_pmc.europe_pmc_fetch_detail(
+            "12345678",
+            raise_on_error=raise_on_error,
+        )
+
+        assert result is None
+        assert mock_get.call_count == 1
+        mock_sleep.assert_not_called()

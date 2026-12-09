@@ -436,14 +436,63 @@ def europe_pmc_fetch_detail(
         "User-Agent": USER_AGENT,
     }
 
+    retries = 1
+
     try:
-        r = requests.get(
-            EUROPE_PMC_SEARCH_URL,
-            params=params,
-            headers=headers,
-            timeout=timeout_seconds,
-        )
-        r.raise_for_status()
+        for attempt in range(retries + 1):
+            try:
+                r = requests.get(
+                    EUROPE_PMC_SEARCH_URL,
+                    params=params,
+                    headers=headers,
+                    timeout=timeout_seconds,
+                )
+                r.raise_for_status()
+                break
+
+            except requests.exceptions.HTTPError as e:
+                status_code = (
+                    e.response.status_code
+                    if e.response is not None
+                    else None
+                )
+
+                if (
+                    status_code not in {429, 500, 502, 503, 504}
+                    or attempt >= retries
+                ):
+                    raise
+
+                sleep_s = 0.75 * (attempt + 1)
+
+                logger.warning(
+                    "epmc_detail_http_retry "
+                    "pid=%r status=%r attempt=%s/%s sleep_s=%.2f",
+                    pid,
+                    status_code,
+                    attempt + 1,
+                    retries + 1,
+                    sleep_s,
+                )
+                time.sleep(sleep_s)
+
+            except requests.exceptions.RequestException as e:
+                if attempt >= retries:
+                    raise
+
+                sleep_s = 0.5 * (attempt + 1)
+
+                logger.warning(
+                    "epmc_detail_request_retry "
+                    "pid=%r attempt=%s/%s sleep_s=%.2f error=%s",
+                    pid,
+                    attempt + 1,
+                    retries + 1,
+                    sleep_s,
+                    type(e).__name__,
+                )
+                time.sleep(sleep_s)
+
         data = r.json() if r.content else {}
         results = data.get("resultList", {}).get("result", [])
         if isinstance(results, list) and results:
@@ -451,6 +500,7 @@ def europe_pmc_fetch_detail(
             if isinstance(first, dict):
                 return _map_result_json_to_paper(first)
         return None
+
     except Exception:
         logger.exception("Europe PMC detail fetch failed pid=%r", pid)
         if raise_on_error:
