@@ -4124,9 +4124,10 @@ async def export(
             if scope == "bulk":
                 out: list[Paper] = []
                 page_i = 1
+                step = min(100, bulk_limit)
 
                 while len(out) < bulk_limit:
-                    step = min(100, bulk_limit - len(out))
+
                     batch, _total = await _run_sync(
                         crossref_search,
                         q,

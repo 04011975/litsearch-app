@@ -1835,3 +1835,105 @@ def test_export_crossref_bulk_api_error_returns_502(
 
     assert calls[0]["has_abstract"] is True
     assert calls[1]["has_abstract"] is True
+
+
+def test_export_crossref_bulk_preserves_pagination_and_record_order(
+    client, monkeypatch
+):
+    import csv
+    import io
+
+    from app.models.paper import Paper
+
+    calls = []
+
+    available_papers = [
+        Paper(
+            id=f"10.1234/pagination-{i}",
+            source="crossref",
+            title=f"Crossref pagination article {i}",
+            authors=["Jane Doe"],
+            journal="Example Journal",
+            year=2025,
+            doi=f"10.1234/pagination-{i}",
+        )
+        for i in range(1, 301)
+    ]
+
+    def fake_crossref_search(*args, **kwargs):
+        calls.append(kwargs)
+
+        page = kwargs["page"]
+        n = kwargs["n"]
+
+        offset = (page - 1) * n
+
+        return (
+            available_papers[offset:offset + n],
+            len(available_papers),
+        )
+
+    monkeypatch.setattr(
+        "app.main.crossref_search",
+        fake_crossref_search,
+    )
+
+    r = client.get(
+        "/export/csv",
+        params={
+            "q": "cancer",
+            "source": "crossref",
+            "scope": "bulk",
+            "bulk_limit": 250,
+            "sort": "relevance",
+            "has_abstract": 1,
+        },
+    )
+
+    assert r.status_code == 200
+
+    assert len(calls) == 3
+
+    assert [call["page"] for call in calls] == [1, 2, 3]
+
+    assert [call["n"] for call in calls] == [100, 100, 100]
+
+    assert all(
+        call["has_abstract"] is True
+        for call in calls
+    )
+
+    assert all(
+        call["sort"] == "relevance"
+        for call in calls
+    )
+
+    rows = list(
+        csv.DictReader(
+            io.StringIO(r.text.lstrip("\ufeff"))
+        )
+    )
+
+    assert len(rows) == 250
+
+    exported_dois = [
+        row["DOI"]
+        for row in rows
+    ]
+
+    expected_dois = [
+        f"10.1234/pagination-{i}"
+        for i in range(1, 251)
+    ]
+
+    assert len(set(exported_dois)) == 250
+
+    assert exported_dois == expected_dois
+
+    assert [
+        row["Title"]
+        for row in rows
+    ] == [
+        f"Crossref pagination article {i}"
+        for i in range(1, 251)
+    ]
