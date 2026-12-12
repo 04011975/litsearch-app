@@ -804,3 +804,48 @@ async def test_fetch_all_source_candidates_passes_mesh_mode_to_europe_pmc(
         mesh_mode="and",
         title_only=False,
     )
+
+
+@pytest.mark.anyio
+@patch("app.all_sources.search_semantic_scholar")
+@patch("app.all_sources.europe_pmc_search")
+@patch("app.all_sources.doaj_search")
+@patch("app.all_sources.crossref_search")
+@patch("app.all_sources.openalex_search")
+@patch("app.all_sources.pubmed_fetch_details", new_callable=AsyncMock)
+@patch("app.all_sources.pubmed_search_page", new_callable=AsyncMock)
+async def test_fetch_all_source_candidates_passes_filters_to_semantic_scholar(
+    mock_pubmed_search_page,
+    mock_pubmed_fetch_details,
+    mock_openalex_search,
+    mock_crossref_search,
+    mock_doaj_search,
+    mock_europe_pmc_search,
+    mock_semantic_scholar_search,
+) -> None:
+    mock_pubmed_search_page.return_value.pmids = []
+    mock_pubmed_fetch_details.return_value = []
+    mock_openalex_search.return_value = ([], 0)
+    mock_crossref_search.return_value = ([], 0)
+    mock_doaj_search.return_value = ([], 0)
+    mock_europe_pmc_search.return_value = ([], 0, None)
+    mock_semantic_scholar_search.return_value = ([], 0)
+
+    result = await fetch_all_source_candidates(
+        q="cancer",
+        candidate_n=20,
+        year_min=2020,
+        year_max=2025,
+        has_abstract=True,
+    )
+
+    mock_semantic_scholar_search.assert_called_once_with(
+        "cancer",
+        page=1,
+        n=20,
+        year_min=2020,
+        year_max=2025,
+        has_abstract=True,
+    )
+
+    assert result["failed_sources"] == []
