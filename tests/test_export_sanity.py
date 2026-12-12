@@ -1712,3 +1712,126 @@ def test_async_export_source_sort_validation(
     assert mapping["sort"] == expected_sort
 
     fake_redis.enqueue_job.assert_awaited_once()
+
+
+def test_export_crossref_page_api_error_returns_502(
+    client, monkeypatch
+):
+    from app.connectors.crossref import CrossrefSearchError
+
+    calls = []
+
+    def fake_crossref_search(*args, **kwargs):
+        calls.append(kwargs)
+        raise CrossrefSearchError(
+            "Crossref search rate limit exceeded (HTTP 429)."
+        )
+
+    monkeypatch.setattr(
+        "app.main.crossref_search",
+        fake_crossref_search,
+    )
+
+    r = client.get(
+        "/export/csv",
+        params={
+            "q": "cancer",
+            "source": "crossref",
+            "scope": "page",
+            "page": 1,
+            "n": 5,
+            "sort": "relevance",
+            "has_abstract": 1,
+        },
+    )
+
+    assert r.status_code == 502
+
+    assert r.json()["detail"] == (
+        "Crossref export failed because the search "
+        "request could not be completed. "
+        "Please try again later."
+    )
+
+    assert "attachment" not in r.headers.get(
+        "content-disposition", ""
+    ).lower()
+
+    assert len(calls) == 1
+    assert calls[0]["page"] == 1
+    assert calls[0]["n"] == 5
+    assert calls[0]["has_abstract"] is True
+
+
+def test_export_crossref_bulk_api_error_returns_502(
+    client, monkeypatch
+):
+    from app.connectors.crossref import CrossrefSearchError
+    from app.models.paper import Paper
+
+    calls = []
+
+    def fake_crossref_search(*args, **kwargs):
+        calls.append(kwargs)
+
+        if len(calls) == 1:
+            papers = [
+                Paper(
+                    id=f"10.1234/bulk-{i}",
+                    source="crossref",
+                    title=f"Crossref bulk article {i}",
+                    authors=["Jane Doe"],
+                    journal="Example Journal",
+                    year=2025,
+                    doi=f"10.1234/bulk-{i}",
+                )
+                for i in range(100)
+            ]
+
+            return papers, 200
+
+        raise CrossrefSearchError(
+            "Crossref search failed (HTTP 503)."
+        )
+
+    monkeypatch.setattr(
+        "app.main.crossref_search",
+        fake_crossref_search,
+    )
+
+    r = client.get(
+        "/export/csv",
+        params={
+            "q": "cancer",
+            "source": "crossref",
+            "scope": "bulk",
+            "bulk_limit": 200,
+            "sort": "relevance",
+            "has_abstract": 1,
+        },
+    )
+
+    assert r.status_code == 502
+
+    assert r.json()["detail"] == (
+        "Crossref export failed because the search "
+        "request could not be completed. "
+        "Please try again later."
+    )
+
+    assert "attachment" not in r.headers.get(
+        "content-disposition", ""
+    ).lower()
+
+    assert "Crossref bulk article" not in r.text
+
+    assert len(calls) == 2
+
+    assert calls[0]["page"] == 1
+    assert calls[1]["page"] == 2
+
+    assert calls[0]["n"] == 100
+    assert calls[1]["n"] == 100
+
+    assert calls[0]["has_abstract"] is True
+    assert calls[1]["has_abstract"] is True

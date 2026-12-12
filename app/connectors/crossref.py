@@ -19,6 +19,9 @@ ROWS_MAX = 100
 TOOL_NAME = os.getenv("TOOL_NAME", "LitSearch")
 CONTACT_EMAIL = (os.getenv("CONTACT_EMAIL") or "").strip()
 
+class CrossrefSearchError(RuntimeError):
+    """Raised when a Crossref search request fails."""
+
 
 def _user_agent() -> str:
     if CONTACT_EMAIL:
@@ -178,22 +181,52 @@ def crossref_search(
         )
     except requests.RequestException as e:
         logger.exception("crossref_search request failed: %s", e)
-        return [], 0
+        raise CrossrefSearchError("Crossref search request failed.") from e
 
     if r.status_code == 429:
         logger.warning("crossref_search rate limited url=%s", getattr(r, "url", ""))
-        return [], 0
+        raise CrossrefSearchError("Crossref search rate limit exceeded (HTTP 429).")
 
     try:
         r.raise_for_status()
-        data = r.json() or {}
-    except Exception as e:
-        logger.exception("crossref_search invalid response: %s", e)
-        return [], 0
+    except requests.HTTPError as e:
+        logger.exception("crossref_search HTTP error: %s", e)
+        raise CrossrefSearchError(
+            f"Crossref search failed (HTTP {r.status_code})."
+        ) from e
 
-    message = data.get("message") or {}
-    items = message.get("items") or []
-    total = int(message.get("total-results") or 0)
+    try:
+        data = r.json()
+    except ValueError as e:
+        logger.exception("crossref_search invalid JSON response: %s", e)
+        raise CrossrefSearchError(
+            "Crossref search returned invalid JSON."
+        ) from e
+
+    if not isinstance(data, dict):
+        raise CrossrefSearchError(
+            "Crossref search returned an invalid response structure."
+        )
+
+    message = data.get("message")
+
+    if not isinstance(message, dict):
+        raise CrossrefSearchError(
+            "Crossref search response is missing a valid message."
+        )
+
+    items = message.get("items")
+    total = message.get("total-results")
+
+    if not isinstance(items, list):
+        raise CrossrefSearchError(
+            "Crossref search response is missing a valid items list."
+        )
+
+    if type(total) is not int or total < 0:
+        raise CrossrefSearchError(
+            "Crossref search response contains an invalid total-results value."
+        )
 
     papers = [_map_item_to_paper(item) for item in items if isinstance(item, dict)]
 

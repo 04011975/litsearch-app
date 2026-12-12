@@ -849,3 +849,87 @@ async def test_fetch_all_source_candidates_passes_filters_to_semantic_scholar(
     )
 
     assert result["failed_sources"] == []
+
+
+@pytest.mark.anyio
+@patch("app.all_sources.search_semantic_scholar")
+@patch("app.all_sources.europe_pmc_search")
+@patch("app.all_sources.doaj_search")
+@patch("app.all_sources.crossref_search")
+@patch("app.all_sources.openalex_search")
+@patch("app.all_sources.pubmed_fetch_details", new_callable=AsyncMock)
+@patch("app.all_sources.pubmed_search_page", new_callable=AsyncMock)
+async def test_fetch_all_source_candidates_isolates_crossref_failure(
+    mock_pubmed_search_page,
+    mock_pubmed_fetch_details,
+    mock_openalex_search,
+    mock_crossref_search,
+    mock_doaj_search,
+    mock_europe_pmc_search,
+    mock_semantic_scholar_search,
+) -> None:
+    from app.connectors.crossref import CrossrefSearchError
+
+    pubmed_result = Mock()
+    pubmed_result.pmids = ["1"]
+    mock_pubmed_search_page.return_value = pubmed_result
+    mock_pubmed_fetch_details.return_value = [
+        _paper("p1", "pubmed")
+    ]
+
+    mock_openalex_search.return_value = (
+        [_paper("o1", "openalex")],
+        1,
+    )
+
+    mock_crossref_search.side_effect = CrossrefSearchError(
+        "Crossref search rate limit exceeded (HTTP 429)."
+    )
+
+    mock_doaj_search.return_value = (
+        [_paper("d1", "doaj")],
+        1,
+    )
+
+    mock_europe_pmc_search.return_value = (
+        [_paper("e1", "europe_pmc")],
+        1,
+        None,
+    )
+
+    mock_semantic_scholar_search.return_value = (
+        [_paper("s1", "semantic_scholar")],
+        1,
+    )
+
+    result = await fetch_all_source_candidates(
+        q="machine learning cancer",
+        candidate_n=20,
+    )
+
+    assert result["source_counts"] == {
+        "pubmed": 1,
+        "openalex": 1,
+        "crossref": 0,
+        "doaj": 1,
+        "europe_pmc": 1,
+        "semantic_scholar": 1,
+    }
+
+    assert result["failed_sources"] == ["crossref"]
+
+    sources = [
+        paper.source for paper in result["combined_raw"]
+    ]
+
+    assert sources == [
+        "pubmed",
+        "openalex",
+        "doaj",
+        "europe_pmc",
+        "semantic_scholar",
+    ]
+
+    assert len(result["combined_raw"]) == 5
+
+    mock_crossref_search.assert_called_once()

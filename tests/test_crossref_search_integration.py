@@ -177,3 +177,52 @@ def test_crossref_search_renders_page_navigation(mock_crossref_search) -> None:
     assert "page=3" in response.text
     assert ">Last</a>" in response.text
     assert "page=5" in response.text
+
+
+@patch("app.main.crossref_search")
+def test_crossref_search_api_error_renders_warning(
+    mock_crossref_search,
+) -> None:
+    from app.connectors.crossref import CrossrefSearchError
+
+    mock_crossref_search.side_effect = CrossrefSearchError(
+        "Crossref search rate limit exceeded (HTTP 429)."
+    )
+
+    with TestClient(app) as client:
+        response = client.get(
+            "/search",
+            params={
+                "source": "crossref",
+                "q": "cancer",
+                "page": 2,
+                "n": 10,
+                "sort": "date_desc",
+                "year_min": "2020",
+                "year_max": "2025",
+                "has_abstract": 1,
+            },
+        )
+
+    assert response.status_code == 200
+
+    assert (
+        "De zoekopdracht bij Crossref kon niet worden "
+        "uitgevoerd. Probeer het later opnieuw."
+    ) in response.text
+
+    assert SAMPLE_PAPER.title not in response.text
+
+    assert ">Previous</a>" not in response.text
+    assert ">Next</a>" not in response.text
+    assert ">Last</a>" not in response.text
+
+    mock_crossref_search.assert_called_once_with(
+        "cancer",
+        page=2,
+        n=10,
+        sort="date_desc",
+        year_min=2020,
+        year_max=2025,
+        has_abstract=True,
+    )

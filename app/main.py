@@ -49,7 +49,12 @@ from app.connectors.openalex import (
     openalex_search,
 )
 
-from app.connectors.crossref import crossref_fetch_detail, crossref_search
+from app.connectors.crossref import (
+    CrossrefSearchError,
+    crossref_fetch_detail,
+    crossref_search,
+)
+
 from app.connectors.doaj import doaj_fetch_detail, doaj_search
 from app.connectors.pubmed import (
     build_pubmed_term,
@@ -2716,16 +2721,62 @@ async def search(
         year_min_i = _safe_int(year_min, None)
         year_max_i = _safe_int(year_max, None)
 
-        crossref_papers, total_count = await _run_sync(
-            crossref_search,
-            q,
-            page=page_i,
-            n=per_page,
-            sort=ui_sort,
-            year_min=year_min_i,
-            year_max=year_max_i,
-            has_abstract=bool(has_abstract),
-        )
+        try:
+            crossref_papers, total_count = await _run_sync(
+                crossref_search,
+                q,
+                page=page_i,
+                n=per_page,
+                sort=ui_sort,
+                year_min=year_min_i,
+                year_max=year_max_i,
+                has_abstract=bool(has_abstract),
+            )
+        except CrossrefSearchError as exc:
+            logger.warning(
+                "CROSSREF SEARCH failure q=%r page=%s error=%s",
+                q,
+                page_i,
+                exc,
+            )
+
+            ctx = _template_base_context(
+                request,
+                q=q,
+                source="crossref",
+                n=n,
+                page=page_i,
+                sort=ui_sort,
+                year_min=year_min,
+                year_max=year_max,
+                has_abstract=has_abstract,
+                mesh=mesh,
+            )
+
+            ctx["source_specializations"] = SOURCE_SPECIALIZATIONS
+            ctx["source_info"] = SOURCE_SPECIALIZATIONS.get(source)
+
+            ctx.update(
+                {
+                    "papers": [],
+                    "mesh_suggestions": [],
+                    "concept_suggestions": [],
+                    "total_count": 0,
+                    "total_pages": 1,
+                    "error": None,
+                    "warning": (
+                        "De zoekopdracht bij Crossref kon niet worden "
+                        "uitgevoerd. Probeer het later opnieuw."
+                    ),
+                    "next_url": None,
+                    "last_url": None,
+                    "previous_url": None,
+                }
+            )
+
+            return templates.TemplateResponse(
+                request, "results.html", ctx
+            )
 
         papers = [_paper_to_dict(p, source="crossref") for p in (crossref_papers or [])]
         papers = papers[:per_page]
@@ -4069,43 +4120,61 @@ async def export(
 
     # CROSSREF
     elif source == "crossref":
-        if scope == "bulk":
-            out: list[Paper] = []
-            page_i = 1
+        try:
+            if scope == "bulk":
+                out: list[Paper] = []
+                page_i = 1
 
-            while len(out) < bulk_limit:
-                step = min(100, bulk_limit - len(out))
-                batch, _total = await _run_sync(
+                while len(out) < bulk_limit:
+                    step = min(100, bulk_limit - len(out))
+                    batch, _total = await _run_sync(
+                        crossref_search,
+                        q,
+                        page=page_i,
+                        n=step,
+                        sort=ui_sort,
+                        year_min=year_min_i,
+                        year_max=year_max_i,
+                        has_abstract=bool(has_abstract),
+                    )
+
+                    if not batch:
+                        break
+
+                    out.extend(batch)
+                    page_i += 1
+
+                papers = out[:bulk_limit]
+
+            else:
+                papers, _total = await _run_sync(
                     crossref_search,
                     q,
-                    page=page_i,
-                    n=step,
+                    page=page,
+                    n=n,
                     sort=ui_sort,
                     year_min=year_min_i,
                     year_max=year_max_i,
                     has_abstract=bool(has_abstract),
                 )
+                papers = papers or []
 
-                if not batch:
-                    break
-
-                out.extend(batch)
-                page_i += 1
-
-            papers = out[:bulk_limit]
-
-        else:
-            papers, _total = await _run_sync(
-                crossref_search,
+        except CrossrefSearchError as exc:
+            logger.warning(
+                "CROSSREF EXPORT failure q=%r scope=%s error=%s",
                 q,
-                page=page,
-                n=n,
-                sort=ui_sort,
-                year_min=year_min_i,
-                year_max=year_max_i,
-                has_abstract=bool(has_abstract),
+                scope,
+                exc,
             )
-            papers = papers or []
+
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    "Crossref export failed because the search "
+                    "request could not be completed. "
+                    "Please try again later."
+                ),
+            ) from exc
 
     # DOAJ
     elif source == "doaj":

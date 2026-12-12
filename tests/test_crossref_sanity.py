@@ -256,3 +256,162 @@ def test_crossref_search_sort_mapping(
     else:
         assert params["sort"] == expected_sort
         assert params["order"] == expected_order
+
+
+@pytest.mark.parametrize(
+    "request_error",
+    [
+        requests.exceptions.Timeout,
+        requests.exceptions.ConnectionError,
+    ],
+)
+@patch("app.connectors.crossref.requests.get")
+def test_crossref_search_raises_on_request_failure(
+    mock_get,
+    request_error,
+):
+    from app.connectors.crossref import CrossrefSearchError
+
+    mock_get.side_effect = request_error(
+        "Crossref request failed"
+    )
+
+    with pytest.raises(CrossrefSearchError) as exc_info:
+        crossref_search("cancer", page=1, n=10)
+
+    assert isinstance(exc_info.value.__cause__, request_error)
+    mock_get.assert_called_once()
+
+
+@patch("app.connectors.crossref.requests.get")
+def test_crossref_search_raises_on_rate_limit(mock_get):
+    from app.connectors.crossref import CrossrefSearchError
+
+    response = Mock()
+    response.status_code = 429
+    mock_get.return_value = response
+
+    with pytest.raises(CrossrefSearchError, match="HTTP 429"):
+        crossref_search("cancer", page=1, n=10)
+
+    mock_get.assert_called_once()
+    response.json.assert_not_called()
+
+
+@pytest.mark.parametrize("status_code", [400, 403, 404, 500, 502, 503])
+@patch("app.connectors.crossref.requests.get")
+def test_crossref_search_raises_on_http_error(
+    mock_get,
+    status_code,
+):
+    from app.connectors.crossref import CrossrefSearchError
+
+    response = Mock()
+    response.status_code = status_code
+    response.raise_for_status.side_effect = (
+        requests.exceptions.HTTPError(
+            f"HTTP {status_code}"
+        )
+    )
+    mock_get.return_value = response
+
+    with pytest.raises(
+        CrossrefSearchError,
+        match=f"HTTP {status_code}",
+    ) as exc_info:
+        crossref_search("cancer", page=1, n=10)
+
+    assert isinstance(
+        exc_info.value.__cause__,
+        requests.exceptions.HTTPError,
+    )
+
+    mock_get.assert_called_once()
+    response.json.assert_not_called()
+
+
+@patch("app.connectors.crossref.requests.get")
+def test_crossref_search_raises_on_invalid_json(mock_get):
+    from app.connectors.crossref import CrossrefSearchError
+
+    response = Mock()
+    response.status_code = 200
+    response.json.side_effect = ValueError(
+        "Invalid JSON response"
+    )
+    mock_get.return_value = response
+
+    with pytest.raises(
+        CrossrefSearchError,
+        match="invalid JSON",
+    ) as exc_info:
+        crossref_search("cancer", page=1, n=10)
+
+    assert isinstance(exc_info.value.__cause__, ValueError)
+
+    mock_get.assert_called_once()
+    response.raise_for_status.assert_called_once()
+    response.json.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        None,
+        [],
+        {},
+        {"message": None},
+        {"message": []},
+        {"message": {"total-results": 0}},
+        {"message": {"total-results": 0, "items": None}},
+        {"message": {"total-results": 0, "items": {}}},
+        {"message": {"items": []}},
+        {"message": {"total-results": None, "items": []}},
+        {"message": {"total-results": "0", "items": []}},
+        {"message": {"total-results": -1, "items": []}},
+        {"message": {"total-results": True, "items": []}},
+    ],
+)
+@patch("app.connectors.crossref.requests.get")
+def test_crossref_search_raises_on_invalid_response_structure(
+    mock_get,
+    payload,
+):
+    from app.connectors.crossref import CrossrefSearchError
+
+    response = Mock()
+    response.status_code = 200
+    response.json.return_value = payload
+    mock_get.return_value = response
+
+    with pytest.raises(CrossrefSearchError):
+        crossref_search("cancer", page=1, n=10)
+
+    mock_get.assert_called_once()
+    response.json.assert_called_once()
+
+
+@patch("app.connectors.crossref.requests.get")
+def test_crossref_search_returns_empty_results_on_success(mock_get):
+    response = Mock()
+    response.status_code = 200
+    response.json.return_value = {
+        "message": {
+            "total-results": 0,
+            "items": [],
+        }
+    }
+    mock_get.return_value = response
+
+    papers, total = crossref_search(
+        "cancer",
+        page=1,
+        n=10,
+    )
+
+    assert papers == []
+    assert total == 0
+
+    mock_get.assert_called_once()
+    response.raise_for_status.assert_called_once()
+    response.json.assert_called_once()

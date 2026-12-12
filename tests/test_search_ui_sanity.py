@@ -3962,3 +3962,95 @@ def test_openalex_uses_cached_page_without_upstream_call(client, monkeypatch):
 
     assert r.status_code == 200
     assert "Cached OpenAlex paper" in r.text
+
+
+def test_all_sources_search_renders_crossref_failure_warning(
+    client,
+    monkeypatch,
+):
+    pubmed_paper = Paper(
+        id="p1",
+        source="pubmed",
+        title="PubMed article during Crossref failure",
+        year=2025,
+        doi="10.1234/p1",
+    )
+
+    openalex_paper = Paper(
+        id="p2",
+        source="openalex",
+        title="OpenAlex article during Crossref failure",
+        year=2024,
+        doi="10.1234/p2",
+    )
+
+    async def fake_build_all_source_results(**kwargs):
+        return {
+            "papers": [
+                pubmed_paper,
+                openalex_paper,
+            ],
+            "all_papers": [
+                pubmed_paper,
+                openalex_paper,
+            ],
+            "total_count": 2,
+            "duplicates_removed": 0,
+            "source_counts": {
+                "pubmed": 1,
+                "openalex": 1,
+                "crossref": 0,
+                "doaj": 0,
+                "europe_pmc": 0,
+                "semantic_scholar": 0,
+            },
+            "failed_sources": ["crossref"],
+            "snapshot_id": "snapshot-crossref-failure",
+        }
+
+    monkeypatch.setattr(
+        "app.main.build_all_source_results",
+        fake_build_all_source_results,
+    )
+
+    r = client.get(
+        "/search",
+        params={
+            "q": "cancer",
+            "source": "all",
+            "page": 1,
+            "n": 10,
+            "sort": "relevance",
+        },
+    )
+
+    assert r.status_code == 200
+    assert r.context["total_count"] == 2
+
+    assert pubmed_paper.title in r.text
+    assert openalex_paper.title in r.text
+
+    warning = r.context["warning"]
+
+    assert "0 duplicates removed" in warning
+
+    assert (
+        "All Sources retrieves a limited set of records from each database "
+        "and does not retrieve all available matching publications."
+    ) in warning
+
+    assert (
+        "Let op: de zoekresultaten zijn mogelijk onvolledig."
+    ) in warning
+
+    assert (
+        "De volgende bronnen konden niet worden geraadpleegd: crossref"
+    ) in warning
+
+    assert (
+        "De volgende bronnen konden niet worden geraadpleegd: crossref"
+    ) in r.text
+
+    assert r.context["snapshot_id"] == (
+        "snapshot-crossref-failure"
+    )
