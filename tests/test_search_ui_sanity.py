@@ -3029,12 +3029,18 @@ def test_all_sources_search_passes_mesh_mode(
             "page": 1,
             "n": 10,
             "sort": "relevance",
+            "year_min": 2020,
+            "year_max": 2025,
+            "has_abstract": 1,
             "mesh": "Humans|Adolescent",
             "mesh_mode": "and",
         },
     )
 
     assert r.status_code == 200
+    assert captured_kwargs["year_min"] == 2020
+    assert captured_kwargs["year_max"] == 2025
+    assert captured_kwargs["has_abstract"] == 1
     assert captured_kwargs["mesh"] == "Humans|Adolescent"
     assert captured_kwargs["mesh_mode"] == "and"
 

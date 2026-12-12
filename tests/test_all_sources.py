@@ -93,6 +93,9 @@ async def test_fetch_all_source_candidates_includes_doaj(
     result = await fetch_all_source_candidates(
         q="machine learning cancer",
         candidate_n=20,
+        year_min=2020,
+        year_max=2025,
+        has_abstract=True,
     )
 
     assert mock_openalex_search.call_args.kwargs["title_only"] is False
@@ -121,9 +124,9 @@ async def test_fetch_all_source_candidates_includes_doaj(
         "machine learning cancer",
         page=1,
         n=20,
-        year_min=None,
-        year_max=None,
-        has_abstract=False,
+        year_min=2020,
+        year_max=2025,
+        has_abstract=True,
         title_only=False,
     )
 
@@ -253,15 +256,18 @@ async def test_fetch_all_source_candidates_passes_mesh_mode_to_pubmed(
     await fetch_all_source_candidates(
         q="cancer",
         candidate_n=20,
+        year_min=2020,
+        year_max=2025,
+        has_abstract=True,
         mesh="Humans|Adolescent",
         mesh_mode="and",
     )
 
     mock_build_pubmed_term.assert_called_once_with(
         "cancer",
-        year_min=None,
-        year_max=None,
-        has_abstract=False,
+        year_min=2020,
+        year_max=2025,
+        has_abstract=True,
         mesh="Humans|Adolescent",
         mesh_mode="and",
     )
@@ -298,6 +304,8 @@ async def test_fetch_all_source_candidates_passes_abstract_filter_to_openalex(
     await fetch_all_source_candidates(
         q="cancer",
         candidate_n=20,
+        year_min=2020,
+        year_max=2025,
         has_abstract=True,
     )
 
@@ -306,8 +314,8 @@ async def test_fetch_all_source_candidates_passes_abstract_filter_to_openalex(
         page=1,
         n=20,
         sort="relevance_score:desc",
-        year_min=None,
-        year_max=None,
+        year_min=2020,
+        year_max=2025,
         has_abstract=True,
         title_only=False,
     )
@@ -344,6 +352,8 @@ async def test_fetch_all_source_candidates_passes_abstract_filter_to_crossref(
     await fetch_all_source_candidates(
         q="cancer",
         candidate_n=20,
+        year_min=2020,
+        year_max=2025,
         has_abstract=True,
     )
 
@@ -352,8 +362,8 @@ async def test_fetch_all_source_candidates_passes_abstract_filter_to_crossref(
         page=1,
         n=20,
         sort="relevance",
-        year_min=None,
-        year_max=None,
+        year_min=2020,
+        year_max=2025,
         has_abstract=True,
         title_only=False,
     )
@@ -448,7 +458,22 @@ async def test_build_all_source_results_includes_doaj_after_dedup(
         limit=None,
         page=1,
         n=20,
+        year_min=2020,
+        year_max=2025,
+        has_abstract=True,
+        mesh="Humans|Adolescent",
+        mesh_mode="and",
     )
+
+    mock_fetch_all_source_candidates.assert_awaited_once()
+
+    captured_kwargs = mock_fetch_all_source_candidates.call_args.kwargs
+
+    assert captured_kwargs["year_min"] == 2020
+    assert captured_kwargs["year_max"] == 2025
+    assert captured_kwargs["has_abstract"] is True
+    assert captured_kwargs["mesh"] == "Humans|Adolescent"
+    assert captured_kwargs["mesh_mode"] == "and"
 
     assert result["duplicates_removed"] == 0
     assert result["source_counts"]["doaj"] == 1
@@ -598,9 +623,29 @@ async def test_build_all_source_results_reuses_snapshot_on_same_page(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    "changed_params",
+    [
+        {"q": "beta"},
+        {"year_min": 2021},
+        {"year_max": 2024},
+        {"has_abstract": True},
+        {"mesh": "Humans"},
+        {"mesh_mode": "and"},
+    ],
+    ids=[
+        "different-query",
+        "different-year-min",
+        "different-year-max",
+        "different-abstract-filter",
+        "different-mesh",
+        "different-mesh-mode",
+    ],
+)
 @patch("app.all_sources.fetch_all_source_candidates")
 async def test_build_all_source_results_rejects_snapshot_for_different_query(
     mock_fetch_all_source_candidates,
+    changed_params,
 ) -> None:
     from app.all_sources import build_all_source_results
 
@@ -629,23 +674,35 @@ async def test_build_all_source_results_rejects_snapshot_for_different_query(
 
     redis = _FakeRedis()
 
+    base_params = {
+        "q": "alpha",
+        "sort": "relevance",
+        "limit": None,
+        "page": 1,
+        "n": 2,
+        "year_min": 2020,
+        "year_max": 2025,
+        "has_abstract": False,
+        "mesh": "Humans|Adolescent",
+        "mesh_mode": "or",
+    }
+
     alpha = await build_all_source_results(
-        q="alpha",
-        sort="relevance",
-        limit=None,
-        page=1,
-        n=2,
+        **base_params,
         redis=redis,
     )
 
     alpha_snapshot_id = alpha["snapshot_id"]
 
+    assert alpha_snapshot_id is not None
+
+    updated_params = {
+        **base_params,
+        **changed_params,
+    }
+
     beta = await build_all_source_results(
-        q="beta",
-        sort="relevance",
-        limit=None,
-        page=1,
-        n=2,
+        **updated_params,
         redis=redis,
         snapshot_id=alpha_snapshot_id,
     )
@@ -653,6 +710,7 @@ async def test_build_all_source_results_rejects_snapshot_for_different_query(
     assert [paper.id for paper in alpha["papers"]] == ["a1", "a2"]
     assert [paper.id for paper in beta["papers"]] == ["b1", "b2"]
 
+    assert beta["snapshot_id"] is not None
     assert beta["snapshot_id"] != alpha_snapshot_id
     assert mock_fetch_all_source_candidates.await_count == 2
 
@@ -788,6 +846,9 @@ async def test_fetch_all_source_candidates_passes_mesh_mode_to_europe_pmc(
     await fetch_all_source_candidates(
         q="cancer",
         candidate_n=20,
+        year_min=2020,
+        year_max=2025,
+        has_abstract=True,
         mesh="Humans|Adolescent",
         mesh_mode="and",
     )
@@ -797,9 +858,9 @@ async def test_fetch_all_source_candidates_passes_mesh_mode_to_europe_pmc(
         n=20,
         cursor="*",
         sort="relevance",
-        year_min=None,
-        year_max=None,
-        has_abstract=False,
+        year_min=2020,
+        year_max=2025,
+        has_abstract=True,
         mesh="Humans|Adolescent",
         mesh_mode="and",
         title_only=False,
