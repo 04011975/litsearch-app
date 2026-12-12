@@ -277,6 +277,11 @@ def test_all_sources_search_and_export_reuse_deduplicated_snapshot(
 
     assert "1 duplicates removed" in search_response.text
 
+    assert (
+        "All Sources retrieves a limited set of records from each database "
+        "and does not retrieve all available matching publications."
+    ) in search_response.text
+
     assert len(redis.data) > 0
 
     # Gebruik de snapshot die door /search is aangemaakt.

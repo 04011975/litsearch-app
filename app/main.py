@@ -1689,7 +1689,9 @@ async def search(
 
         warning = (
             f"Multi-source results with DOI/title deduplication "
-            f"({duplicates_removed} duplicates removed)"
+            f"({duplicates_removed} duplicates removed). "
+            "All Sources retrieves a limited set of records from each database "
+            "and does not retrieve all available matching publications."
         )
 
         if failed_sources:
