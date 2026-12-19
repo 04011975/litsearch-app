@@ -6,6 +6,11 @@ from typing import Any
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
+# Prevent regular tests from inheriting operational Redis settings.
+if os.getenv("LITSEARCH_LIVE_TESTS") != "1":
+    os.environ["REDIS_URL"] = "redis://127.0.0.1:1/0"
+    os.environ["ARQ_REDIS_URL"] = "redis://127.0.0.1:1/0"
+
 import pytest
 from fastapi.testclient import TestClient
 from app.main import app

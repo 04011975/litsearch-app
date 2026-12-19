@@ -24,7 +24,7 @@ import requests
 BASE_URL = os.getenv("LITSEARCH_BASE_URL", "http://127.0.0.1:8001").rstrip("/")
 TIMEOUT_READY_SECONDS = int(os.getenv("SANITY_READY_TIMEOUT", "90"))
 REQUEST_TIMEOUT = int(os.getenv("SANITY_HTTP_TIMEOUT", "60"))
-RETRY_COUNT = int(os.getenv("SANITY_RETRIES", "4"))
+RETRY_COUNT = int(os.getenv("SANITY_RETRIES", "0"))
 RETRY_SLEEP_BASE = float(os.getenv("SANITY_RETRY_SLEEP", "0.6"))
 
 REDIS_HOST = os.getenv("SANITY_REDIS_HOST", "redis").strip() or "redis"

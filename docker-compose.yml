@@ -96,6 +96,7 @@ services:
       SANITY_REDIS_PORT: "6379"
       REDIS_URL: redis://redis:6379/0
       SANITY_BULK_LIMIT: "500"
+      SANITY_HTTP_TIMEOUT: "90"
     volumes:
       - ./scripts:/app/scripts:ro
     depends_on:

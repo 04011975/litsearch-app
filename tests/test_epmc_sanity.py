@@ -45,14 +45,12 @@ async def test_epmc_detail_fetch_works():
     assert total >= 0
     assert papers
 
-    detail = next(
-        (
-            europe_pmc_fetch_detail(p.id)
-            for p in papers
-            if europe_pmc_fetch_detail(p.id) is not None
-        ),
-        None,
-    )
+    detail = None
+
+    for p in papers:
+        detail = europe_pmc_fetch_detail(p.id)
+        if detail is not None:
+            break
 
     assert detail is not None
     assert detail.id
