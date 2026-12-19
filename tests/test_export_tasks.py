@@ -171,6 +171,179 @@ def test_europe_pmc_async_export_cache_key_includes_mesh_mode(monkeypatch):
     assert captured_payloads[0]["mesh_mode"] == "and"
 
 
+@pytest.mark.parametrize(
+    "error_message",
+    [
+        "Europe PMC timed out",
+        "Europe PMC temporary failure (HTTP 503)",
+    ],
+    ids=["timeout", "http-503"],
+)
+def test_europe_pmc_async_export_propagates_temporary_error(
+    monkeypatch,
+    error_message,
+):
+    from app.connectors.europe_pmc import EuropePmcTemporaryError
+
+    api_calls = []
+    cache_writes = []
+
+    async def fake_async_noop(*args, **kwargs):
+        return None
+
+    async def fake_cache_get_json(*args, **kwargs):
+        return None
+
+    async def fake_cache_set_json(*args, **kwargs):
+        cache_writes.append((args, kwargs))
+
+    def fake_europe_pmc_search(*args, **kwargs):
+        api_calls.append((args, kwargs))
+        raise EuropePmcTemporaryError(error_message)
+
+    monkeypatch.setattr(
+        export_tasks,
+        "set_job_progress",
+        fake_async_noop,
+    )
+    monkeypatch.setattr(
+        export_tasks,
+        "_throttle_or_sleep",
+        fake_async_noop,
+    )
+    monkeypatch.setattr(
+        export_tasks,
+        "_cache_get_json",
+        fake_cache_get_json,
+    )
+    monkeypatch.setattr(
+        export_tasks,
+        "_cache_set_json",
+        fake_cache_set_json,
+    )
+    monkeypatch.setattr(
+        export_tasks,
+        "europe_pmc_search",
+        fake_europe_pmc_search,
+    )
+
+    with pytest.raises(EuropePmcTemporaryError) as exc_info:
+        asyncio.run(
+            export_tasks._fetch_europe_pmc_export_records(
+                r=object(),
+                job_id="test-job",
+                source="europe_pmc",
+                q="cancer",
+                sort="relevance",
+                limit=10,
+                meta={
+                    "year_min": "",
+                    "year_max": "",
+                    "has_abstract": "0",
+                    "mesh": "",
+                    "mesh_mode": "or",
+                },
+                tenant_id="test-tenant",
+                cache_stats={
+                    "cache_hit_batches": 0,
+                    "cache_miss_batches": 0,
+                    "cache_hit_records": 0,
+                    "api_fetched_records": 0,
+                    "epmc_page_cache_hit_batches": 0,
+                    "epmc_page_cache_miss_batches": 0,
+                    "epmc_page_cache_hit_records": 0,
+                    "epmc_api_fetched_records": 0,
+                    "epmc_pages_fetched": 0,
+                },
+                metrics=object(),
+            )
+        )
+
+    assert str(exc_info.value) == error_message
+    assert len(api_calls) == 1
+    assert cache_writes == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "error_message",
+    [
+        "Europe PMC timed out",
+        "Europe PMC temporary failure (HTTP 503)",
+    ],
+    ids=["timeout", "http-503"],
+)
+async def test_run_export_job_marks_europe_pmc_failure(
+    error_message,
+) -> None:
+    from unittest.mock import AsyncMock, patch
+
+    from app.connectors.europe_pmc import EuropePmcTemporaryError
+    from app.jobs.export_tasks import run_export_job
+
+    job_id = "test-europe-pmc-failed-job"
+
+    redis = AsyncMock()
+    redis.hgetall.return_value = {
+        b"source": b"europe_pmc",
+        b"q": b"cancer",
+        b"sort": b"relevance",
+        b"limit": b"200",
+        b"fmt": b"csv",
+        b"download_token": b"test-token",
+        b"tenant_id": b"test-tenant",
+        b"year_min": b"2020",
+        b"year_max": b"2025",
+        b"has_abstract": b"1",
+        b"mesh": b"",
+        b"mesh_mode": b"or",
+    }
+
+    error = EuropePmcTemporaryError(error_message)
+
+    with (
+        patch(
+            "app.jobs.export_tasks.set_job_progress",
+            new_callable=AsyncMock,
+        ) as mock_progress,
+        patch(
+            "app.jobs.export_tasks._fetch_europe_pmc_export_records",
+            new_callable=AsyncMock,
+        ) as mock_fetch,
+        patch(
+            "app.jobs.export_tasks.mark_job_error",
+            new_callable=AsyncMock,
+        ) as mock_mark_error,
+    ):
+        mock_fetch.side_effect = error
+
+        result = await run_export_job(
+            {"redis": redis},
+            job_id=job_id,
+        )
+
+    assert result["ok"] is False
+    assert result["status"] == "failed"
+    assert result["job_id"] == job_id
+    assert result["error"] == repr(error)
+
+    redis.hgetall.assert_awaited_once_with(
+        f"export:job:{job_id}"
+    )
+
+    mock_progress.assert_awaited()
+    mock_fetch.assert_awaited_once()
+
+    mock_mark_error.assert_awaited_once_with(
+        redis,
+        job_id,
+        source="europe_pmc",
+        collected=0,
+        limit=200,
+        error=repr(error),
+    )
+
+
 def test_semantic_scholar_async_relevance_export_multiple_pages(
     monkeypatch,
 ):

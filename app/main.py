@@ -4015,35 +4015,79 @@ async def export(
                                 redis, cache_key, [p.to_dict() for p in papers], 600
                             )
 
+
     # EUROPE PMC
     elif source == "europe_pmc":
-        if scope == "bulk":
-            cache_key = make_cache_key(
-                "export:epmc:bulk",
-                {
-                    "q": q,
-                    "limit": bulk_limit,
-                    "sort": ui_sort,
-                    "year_min": year_min,
-                    "year_max": year_max,
-                    "has_abstract": has_abstract,
-                    "mesh": mesh,
-                    "mesh_mode": mesh_mode,
-                },
-            )
-            cached = await cache_get_json(redis, cache_key) if redis else None
-            if cached:
-                papers = [Paper.from_dict(d) for d in cached if isinstance(d, dict)]
+        try:
+            if scope == "bulk":
+                cache_key = make_cache_key(
+                    "export:epmc:bulk",
+                    {
+                        "q": q,
+                        "limit": bulk_limit,
+                        "sort": ui_sort,
+                        "year_min": year_min,
+                        "year_max": year_max,
+                        "has_abstract": has_abstract,
+                        "mesh": mesh,
+                        "mesh_mode": mesh_mode,
+                    },
+                )
+                cached = await cache_get_json(redis, cache_key) if redis else None
+                if cached:
+                    papers = [Paper.from_dict(d) for d in cached if isinstance(d, dict)]
+                else:
+                    out: list[Paper] = []
+                    cursor: str | None = "*"
+                    seen: set[str] = set()
+                    while len(out) < bulk_limit and cursor:
+                        step = min(100, bulk_limit - len(out))
+                        batch, _total, nxt = await _europe_pmc_search_compat_async(
+                            q,
+                            n=step,
+                            cursor=cursor,
+                            sort=ui_sort,
+                            year_min=_safe_int(year_min, None),
+                            year_max=_safe_int(year_max, None),
+                            has_abstract=has_abstract,
+                            mesh=mesh,
+                            mesh_mode=mesh_mode,
+                        )
+                        if not batch:
+                            break
+                        for p in batch:
+                            pid = (getattr(p, "id", "") or "").strip()
+                            if not pid or pid in seen:
+                                continue
+                            seen.add(pid)
+                            out.append(p)
+                            if len(out) >= bulk_limit:
+                                break
+                        cursor = nxt
+                    papers = out[:bulk_limit]
+                    if redis:
+                        await cache_set_json(
+                            redis, cache_key, [p.to_dict() for p in papers], 900
+                        )
             else:
-                out: list[Paper] = []
-                cursor: str | None = "*"
-                seen: set[str] = set()
-                while len(out) < bulk_limit and cursor:
-                    step = min(100, bulk_limit - len(out))
-                    batch, _total, nxt = await _europe_pmc_search_compat_async(
+                PAGE_CAP = 100
+                cursor = (params.get("cursor") or "").strip() or None
+                if not cursor:
+                    cursor = "*" if page == 1 else None
+                if not cursor:
+                    raise HTTPException(
+                        400, "Europe PMC page export requires cursor for page>1."
+                    )
+
+                offset = (page - 1) * n
+                cur = cursor
+                remaining = offset
+                while remaining > 0 and cur:
+                    step = min(PAGE_CAP, remaining)
+                    _batch, _total, nxt = await _europe_pmc_search_compat_async(
                         q,
                         n=step,
-                        cursor=cursor,
+                        cursor=cur,
                         sort=ui_sort,
                         year_min=_safe_int(year_min, None),
                         year_max=_safe_int(year_max, None),
@@ -4051,40 +4095,21 @@ async def export(
                         mesh=mesh,
                         mesh_mode=mesh_mode,
                     )
-                    if not batch:
+                    if not nxt:
+                        cur = None
                         break
-                    for p in batch:
-                        pid = (getattr(p, "id", "") or "").strip()
-                        if not pid or pid in seen:
-                            continue
-                        seen.add(pid)
-                        out.append(p)
-                        if len(out) >= bulk_limit:
-                            break
-                    cursor = nxt
-                papers = out[:bulk_limit]
-                if redis:
-                    await cache_set_json(
-                        redis, cache_key, [p.to_dict() for p in papers], 900
-                    )
-        else:
-            PAGE_CAP = 100
-            cursor = (params.get("cursor") or "").strip() or None
-            if not cursor:
-                cursor = "*" if page == 1 else None
-            if not cursor:
-                raise HTTPException(
-                    400, "Europe PMC page export requires cursor for page>1."
-                )
+                    cur = nxt
+                    remaining -= step
 
-            offset = (page - 1) * n
-            cur = cursor
-            remaining = offset
-            while remaining > 0 and cur:
-                step = min(PAGE_CAP, remaining)
-                _batch, _total, nxt = await _europe_pmc_search_compat_async(
+                if not cur:
+                    raise HTTPException(
+                        502, "Europe PMC could not advance cursor to requested page."
+                    )
+
+                fetch_n = min(n, PAGE_CAP)
+                ep_papers, _total, _next_cursor = await _europe_pmc_search_compat_async(
                     q,
-                    n=step,
+                    n=fetch_n,
                     cursor=cur,
                     sort=ui_sort,
                     year_min=_safe_int(year_min, None),
@@ -4093,30 +4118,16 @@ async def export(
                     mesh=mesh,
                     mesh_mode=mesh_mode,
                 )
-                if not nxt:
-                    cur = None
-                    break
-                cur = nxt
-                remaining -= step
+                papers = ep_papers or []
 
-            if not cur:
-                raise HTTPException(
-                    502, "Europe PMC could not advance cursor to requested page."
-                )
-
-            fetch_n = min(n, PAGE_CAP)
-            ep_papers, _total, _next_cursor = await _europe_pmc_search_compat_async(
-                q,
-                n=fetch_n,
-                cursor=cur,
-                sort=ui_sort,
-                year_min=_safe_int(year_min, None),
-                year_max=_safe_int(year_max, None),
-                has_abstract=has_abstract,
-                mesh=mesh,
-                mesh_mode=mesh_mode,
-            )
-            papers = ep_papers or []
+        except EuropePmcTemporaryError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    "Europe PMC export failed because the search request "
+                    "could not be completed. Please try again later."
+                ),
+            ) from exc
 
     # CROSSREF
     elif source == "crossref":

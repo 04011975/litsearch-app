@@ -336,6 +336,70 @@ def test_export_epmc_csv_page(client):
     assert len(text.splitlines()) >= 2
 
 
+@pytest.mark.parametrize("export_format", ["csv", "ris", "xlsx"])
+@pytest.mark.parametrize(
+    "export_params",
+    [
+        {"scope": "page", "page": 1, "n": 10, "cursor": "*"},
+        {"scope": "page", "page": 2, "n": 10, "cursor": "*"},
+        {"scope": "bulk", "bulk_limit": 20},
+    ],
+    ids=["page", "cursor-advance", "bulk"],
+)
+@pytest.mark.parametrize(
+    "error_message",
+    [
+        "Europe PMC timed out",
+        "Europe PMC temporary failure (HTTP 503)",
+    ],
+    ids=["timeout", "http-503"],
+)
+def test_export_epmc_temporary_error_returns_502(
+    client,
+    monkeypatch,
+    export_format,
+    export_params,
+    error_message,
+):
+    from app.connectors.europe_pmc import EuropePmcTemporaryError
+
+    calls = []
+
+    async def fake_europe_pmc_search(*args, **kwargs):
+        calls.append(kwargs)
+        raise EuropePmcTemporaryError(error_message)
+
+    async def fake_cache_get_json(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(
+        "app.main._europe_pmc_search_compat_async",
+        fake_europe_pmc_search,
+    )
+    monkeypatch.setattr(
+        "app.main.cache_get_json",
+        fake_cache_get_json,
+    )
+
+    response = client.get(
+        f"/export/{export_format}",
+        params={
+            "q": "cancer",
+            "source": "europe_pmc",
+            "sort": "relevance",
+            **export_params,
+        },
+    )
+
+    assert response.status_code == 502
+    assert response.json()["detail"] == (
+        "Europe PMC export failed because the search request "
+        "could not be completed. Please try again later."
+    )
+    assert len(calls) == 1
+    assert "content-disposition" not in response.headers
+
+
 def test_export_doaj_csv_page(client, monkeypatch):
     def fake_doaj_search(
         q,
