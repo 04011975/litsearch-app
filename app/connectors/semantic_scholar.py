@@ -59,7 +59,7 @@ _last_request_time = 0.0
 _redis = make_sync_redis()
 
 SEMANTIC_SCHOLAR_RATE_LIMIT_KEY = "rate_limit:semantic_scholar:global"
-SEMANTIC_SCHOLAR_MIN_INTERVAL_MS = 1100
+SEMANTIC_SCHOLAR_MIN_INTERVAL_MS = 2000
 
 
 def _acquire_distributed_rate_limit(redis_client) -> None:
@@ -107,8 +107,10 @@ def _request(url: str, params: dict[str, Any]) -> dict[str, Any]:
             now = time.time()
             elapsed = now - _last_request_time
 
-            if elapsed < 1.1:
-                time.sleep(1.1 - elapsed)
+            min_interval_s = SEMANTIC_SCHOLAR_MIN_INTERVAL_MS / 1000
+
+            if elapsed < min_interval_s:
+                time.sleep(min_interval_s - elapsed)
 
             _acquire_distributed_rate_limit(_redis)
 
@@ -142,9 +144,9 @@ def _request(url: str, params: dict[str, Any]) -> dict[str, Any]:
             if attempt < 2:
                 retry_after = response.headers.get("Retry-After")
                 try:
-                    wait_s = float(retry_after) if retry_after else (2**attempt)
+                    wait_s = max(5.0 * (2**attempt), float(retry_after or 0))
                 except ValueError:
-                    wait_s = 2**attempt
+                    wait_s = 5.0 * (2**attempt)
                 time.sleep(wait_s + random.uniform(0, 0.25))
                 continue
             raise SemanticScholarError("Semantic Scholar rate limit reached (HTTP 429)")

@@ -4235,7 +4235,7 @@ async def export(
             if ss_mode == "bulk":
                 if scope == "bulk":
                     cache_key = make_cache_key(
-                        "export:semantic_scholar:bulk",
+                        "export:semantic_scholar:bulk:v2",
                         {
                             "q": q,
                             "limit": bulk_limit,
@@ -4254,9 +4254,16 @@ async def export(
                     else:
                         out: list[Paper] = []
                         token: str | None = None
+                        seen_tokens: set[str | None] = set()
 
                         while len(out) < bulk_limit:
-                            step = min(100, bulk_limit - len(out))
+                            if token in seen_tokens:
+                                raise RuntimeError(
+                                    "Semantic Scholar returned a repeated continuation token"
+                                )
+                            seen_tokens.add(token)
+
+                            step = 1000
                             batch, _total, next_token = await _run_sync(
                                 search_semantic_scholar_bulk,
                                 q,
@@ -4268,10 +4275,10 @@ async def export(
                                 has_abstract=has_abstract_flag,
                             )
 
-                            if not batch:
-                                break
-
                             out.extend(batch)
+
+                            if len(out) >= bulk_limit:
+                                break
 
                             if not next_token:
                                 break

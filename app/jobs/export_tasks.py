@@ -1716,13 +1716,20 @@ async def _fetch_semantic_scholar_export_records(
     if ss_mode == "bulk":
         ss_mode_for_summary = "bulk"
         ss_effective_limit = requested_limit
-
-        batch_cap = get_export_batch_size("semantic_scholar_bulk")
+        batch_cap = 1000
         next_token: str | None = (meta.get("token") or "").strip() or None
+
         batch_index = 0
+        seen_tokens: set[str | None] = set()
 
         while len(papers) < requested_limit:
-            want = min(batch_cap, requested_limit - len(papers))
+            if next_token in seen_tokens:
+                raise RuntimeError(
+                    "Semantic Scholar returned a repeated continuation token"
+                )
+            seen_tokens.add(next_token)
+
+            want = batch_cap
             if want <= 0:
                 break
 
@@ -1768,23 +1775,8 @@ async def _fetch_semantic_scholar_export_records(
                     },
                 )
 
-                await _throttle_or_sleep(
-                    r,
-                    f"rl:semantic_scholar:tenant:{tenant_id}:60s",
-                    SS_TENANT_RPM,
-                    60,
-                    sleep_s=0.10,
-                )
-                await _throttle_or_sleep(
-                    r,
-                    "rl:semantic_scholar:global:60s",
-                    SS_GLOBAL_RPM,
-                    60,
-                    sleep_s=0.10,
-                )
-
                 ck = _cache_key(
-                    "cache:semantic_scholar:bulk_export",
+                    "cache:semantic_scholar:bulk_export:v2",
                     {
                         "q": q,
                         "token": next_token or "",
@@ -1845,6 +1837,21 @@ async def _fetch_semantic_scholar_export_records(
                     )
 
                 else:
+                    await _throttle_or_sleep(
+                        r,
+                        f"rl:semantic_scholar:tenant:{tenant_id}:60s",
+                        SS_TENANT_RPM,
+                        60,
+                        sleep_s=0.10,
+                    )
+                    await _throttle_or_sleep(
+                        r,
+                        "rl:semantic_scholar:global:60s",
+                        SS_GLOBAL_RPM,
+                        60,
+                        sleep_s=0.10,
+                    )
+
                     t0_ms = _now_ms()
                     with anyio.fail_after(call_timeout_s):
                         batch, _total, returned_next_token = await _run_sync(
@@ -1911,10 +1918,6 @@ async def _fetch_semantic_scholar_export_records(
                         ttl_s,
                     )
 
-                if not batch:
-                    break
-
-                made_progress = False
                 for p in batch:
                     pid = (getattr(p, "id", "") or "").strip()
                     if pid and pid in seen_ids:
@@ -1926,7 +1929,6 @@ async def _fetch_semantic_scholar_export_records(
                         p.source = "semantic_scholar"
 
                     papers.append(p)
-                    made_progress = True
 
                     if len(papers) >= requested_limit:
                         break
@@ -1951,8 +1953,7 @@ async def _fetch_semantic_scholar_export_records(
 
                 if len(papers) >= requested_limit:
                     break
-                if not made_progress:
-                    break
+
                 if not returned_next_token:
                     break
 

@@ -1228,7 +1228,7 @@ def test_export_semantic_scholar_chronological_bulk_preserves_cache(
     query = "semantic scholar chronological cache regression"
 
     expected_cache_key = make_cache_key(
-        "export:semantic_scholar:bulk",
+        "export:semantic_scholar:bulk:v2",
         {
             "q": query,
             "limit": 250,
