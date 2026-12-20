@@ -140,7 +140,20 @@ def _request(url: str, params: dict[str, Any]) -> dict[str, Any]:
             ) from exc
 
         if response.status_code == 429:
-            logger.warning("Semantic Scholar API rate limit hit params=%r", params)
+            logger.warning(
+                "Semantic Scholar API rate limit hit "
+                "attempt=%s/3 offset=%s limit=%s "
+                "retry_after=%r rate_limit=%r "
+                "rate_limit_remaining=%r rate_limit_reset=%r",
+                attempt + 1,
+                params.get("offset"),
+                params.get("limit"),
+                response.headers.get("Retry-After"),
+                response.headers.get("X-RateLimit-Limit"),
+                response.headers.get("X-RateLimit-Remaining"),
+                response.headers.get("X-RateLimit-Reset"),
+            )
+
             if attempt < 2:
                 retry_after = response.headers.get("Retry-After")
                 try:

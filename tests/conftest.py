@@ -21,6 +21,44 @@ def client() -> TestClient:
     return TestClient(app)
 
 
+@pytest.fixture
+def ss_pagination_redis(client, monkeypatch):
+    class FakeRedis:
+        def __init__(self) -> None:
+            self.data: dict[str, str] = {}
+
+        async def get(self, key: str):
+            return self.data.get(key)
+
+        async def set(
+            self,
+            key: str,
+            value: str,
+            ex: int | None = None,
+            xx: bool = False,
+            nx: bool = False,
+        ):
+            if xx and key not in self.data:
+                return None
+
+            if nx and key in self.data:
+                return None
+
+            self.data[key] = value
+            return True
+
+    redis = FakeRedis()
+
+    monkeypatch.setattr(
+        client.app.state,
+        "redis",
+        redis,
+        raising=False,
+    )
+
+    return redis
+
+
 def _safe_year(v: Any) -> int | None:
     try:
         if v is None or str(v).strip() == "":

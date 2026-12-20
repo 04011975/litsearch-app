@@ -1562,14 +1562,24 @@ def test_export_semantic_scholar_relevance_page_rejects_invalid_offset(
 def test_export_semantic_scholar_chronological_page_beyond_relevance_window(
     client,
     monkeypatch,
+    ss_pagination_redis,
     sort,
     expected_api_sort,
 ):
     import csv
     import io
+    import json
 
     from unittest.mock import Mock
     from app.models.paper import Paper
+    from app.services.semantic_scholar_pagination import (
+        SemanticScholarPageState,
+        build_request_signature,
+        page_state_cache_key,
+    )
+
+    q = "semantic scholar chronological page regression"
+    state_id = "current-page-state"
 
     papers = [
         Paper(
@@ -1590,14 +1600,7 @@ def test_export_semantic_scholar_chronological_page_beyond_relevance_window(
     fake_relevance_search = Mock()
 
     monkeypatch.setattr(
-        client.app.state,
-        "redis",
-        None,
-        raising=False,
-    )
-
-    monkeypatch.setattr(
-        "app.main.search_semantic_scholar_bulk",
+        "app.services.semantic_scholar_pagination.search_semantic_scholar_bulk",
         fake_bulk_search,
     )
 
@@ -1606,24 +1609,62 @@ def test_export_semantic_scholar_chronological_page_beyond_relevance_window(
         fake_relevance_search,
     )
 
-    response = client.get(
-        "/export/csv",
-        params={
-            "q": "semantic scholar chronological page regression",
-            "source": "semantic_scholar",
-            "scope": "page",
-            "sort": sort,
-            "page": 201,
-            "n": 5,
-            "token": "current-page-token",
-        },
+    request_signature = build_request_signature(
+        q=q,
+        sort=expected_api_sort,
+        year_min=None,
+        year_max=None,
+        has_abstract=False,
     )
 
-    assert response.status_code == 200
+    state = SemanticScholarPageState(
+        batch_id=None,
+        offset=0,
+        page=201,
+        page_size=5,
+        previous_state_id="previous-page-state",
+        pending_token="current-page-token",
+    )
+
+    ss_pagination_redis.data[
+        page_state_cache_key(state_id)
+    ] = json.dumps(
+        {
+            "request_signature": request_signature,
+            "state": state.to_dict(),
+        }
+    )
+
+    search_params = {
+        "q": q,
+        "source": "semantic_scholar",
+        "sort": sort,
+        "page": 201,
+        "n": 5,
+        "ss_state": state_id,
+    }
+
+    search_response = client.get(
+        "/search",
+        params=search_params,
+    )
+
+    assert search_response.status_code == 200
+    assert int(search_response.context["page"]) == 201
+    assert search_response.context["ss_state"] == state_id
+
+    ui_ids = [
+        paper["id"]
+        for paper in search_response.context["papers"]
+    ]
+
+    assert ui_ids == [
+        paper.id for paper in papers
+    ]
 
     fake_bulk_search.assert_called_once_with(
-        "semantic scholar chronological page regression",
-        n=5,
+        q,
+        n=1000,
         token="current-page-token",
         sort=expected_api_sort,
         year_min=None,
@@ -1631,6 +1672,19 @@ def test_export_semantic_scholar_chronological_page_beyond_relevance_window(
         has_abstract=False,
     )
 
+    fake_bulk_search.reset_mock()
+
+    response = client.get(
+        "/export/csv",
+        params={
+            **search_params,
+            "scope": "page",
+        },
+    )
+
+    assert response.status_code == 200
+
+    fake_bulk_search.assert_not_called()
     fake_relevance_search.assert_not_called()
 
     rows = list(
@@ -1639,8 +1693,10 @@ def test_export_semantic_scholar_chronological_page_beyond_relevance_window(
 
     assert len(rows) == 5
 
-    assert [row["ID"] for row in rows] == [
-        paper.id for paper in papers
+    assert [row["ID"] for row in rows] == ui_ids
+
+    assert [row["Title"] for row in rows] == [
+        paper.title for paper in papers
     ]
 
 

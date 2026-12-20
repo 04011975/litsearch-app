@@ -514,9 +514,9 @@
       {% endif %}
     {% else %}
       {% if current_source == "semantic_scholar" and ss_bulk_mode %}
-        <a href="/export/csv?q={{ q|urlencode }}&source={{ current_source|urlencode }}&scope=page&page={{ page }}&n={{ n }}&sort={{ sort|urlencode }}{% if ss_token %}&token={{ ss_token|urlencode }}{% endif %}&year_min={{ year_min|urlencode }}&year_max={{ year_max|urlencode }}&has_abstract={{ has_abstract }}">CSV (current page)</a>
+        <a href="/export/csv?q={{ q|urlencode }}&source={{ current_source|urlencode }}&scope=page&page={{ page }}&n={{ n }}&sort={{ sort|urlencode }}{% if ss_state %}&ss_state={{ ss_state|urlencode }}{% endif %}&year_min={{ year_min|urlencode }}&year_max={{ year_max|urlencode }}&has_abstract={{ has_abstract }}">CSV (current page)</a>
         |
-        <a href="/export/ris?q={{ q|urlencode }}&source={{ current_source|urlencode }}&scope=page&page={{ page }}&n={{ n }}&sort={{ sort|urlencode }}{% if ss_token %}&token={{ ss_token|urlencode }}{% endif %}&year_min={{ year_min|urlencode }}&year_max={{ year_max|urlencode }}&has_abstract={{ has_abstract }}">RIS (current page)</a>
+        <a href="/export/ris?q={{ q|urlencode }}&source={{ current_source|urlencode }}&scope=page&page={{ page }}&n={{ n }}&sort={{ sort|urlencode }}{% if ss_state %}&ss_state={{ ss_state|urlencode }}{% endif %}&year_min={{ year_min|urlencode }}&year_max={{ year_max|urlencode }}&has_abstract={{ has_abstract }}">RIS (current page)</a>
       {% else %}
         <a href="/export/csv?q={{ q|urlencode }}&source={{ current_source|urlencode }}&scope=page&page={{ page }}&n={{ n }}&sort={{ sort|urlencode }}&year_min={{ year_min|urlencode }}&year_max={{ year_max|urlencode }}&has_abstract={{ has_abstract }}{% if current_source in ['all', 'pubmed'] and snapshot_id %}&snapshot_id={{ snapshot_id|urlencode }}{% endif %}{% if current_source=='pubmed' %}&mesh={{ mesh|urlencode }}&mesh_mode={{ (mesh_mode or 'or')|urlencode }}{% endif %}">CSV (current page)</a>
         |
@@ -590,13 +590,13 @@
     params.set("year_max", "{{ year_max }}");
     params.set("has_abstract", "{{ has_abstract }}");
 
+    {% if current_source == "semantic_scholar" and ss_state | default('') %}
+    params.set("ss_state", {{ ss_state | tojson }});
+    {% endif %}
+
     {% if supports_mesh_filter %}
     params.set("mesh", "{{ mesh }}");
     params.set("mesh_mode", "{{ mesh_mode or 'or' }}");
-    {% endif %}
-
-    {% if current_source == "semantic_scholar" and ss_token %}
-    params.set("token", "{{ ss_token }}");
     {% endif %}
 
     return params;

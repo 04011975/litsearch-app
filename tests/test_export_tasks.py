@@ -444,6 +444,8 @@ def test_semantic_scholar_async_relevance_export_page_cache(
 ):
     from app.models.paper import Paper
 
+    monkeypatch.setenv("SEMANTIC_SCHOLAR_EXPORT_CACHE_TTL_S", "600")
+
     calls = []
     cache = {}
     cache_writes = []

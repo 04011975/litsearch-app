@@ -128,6 +128,11 @@ from app.enrichment import enrich_paper
 from app.enrichment.providers.pubmed_mesh import PubMedMeshProvider
 from app.enrichment.providers.opencitations import OpenCitationsProvider
 
+from app.services.semantic_scholar_pagination import (
+    SemanticScholarPaginationError,
+    get_chronological_page,
+)
+
 # =========================================================
 # Small helpers
 # =========================================================
@@ -3039,43 +3044,33 @@ async def search(
 
         try:
             if ss_mode == "bulk":
+                redis = getattr(request.app.state, "redis", None)
 
-                token = (request.query_params.get("token") or "").strip() or None
-
-                if token and page_i > 1:
-                    _ss_set_token_for_page(
-                        q,
-                        n=n,
-                        sort=ss_api_sort,
-                        page=page_i,
-                        token=token,
-                        year_min=ss_year_min_i,
-                        year_max=ss_year_max_i,
-                        has_abstract=int(has_abstract_flag),
+                if redis is None:
+                    raise SemanticScholarPaginationError(
+                        "Pagination service is unavailable. "
+                        "Please try again later."
                     )
 
-                ss_papers, total_count, next_token = await _run_sync(
-                    search_semantic_scholar_bulk,
-                    q,
-                    n=n,
-                    token=token,
+                state_id = (
+                    request.query_params.get("ss_state") or ""
+                ).strip() or None
+
+                page_result = await get_chronological_page(
+                    redis,
+                    q=q,
                     sort=ss_api_sort,
                     year_min=ss_year_min_i,
                     year_max=ss_year_max_i,
                     has_abstract=has_abstract_flag,
+                    page=page_i,
+                    page_size=int(n),
+                    ttl=SEMANTIC_SCHOLAR_CACHE_TTL_S,
+                    state_id=state_id,
                 )
 
-                if next_token:
-                    _ss_set_token_for_page(
-                        q,
-                        n=n,
-                        sort=ss_api_sort,
-                        page=page_i + 1,
-                        token=next_token,
-                        year_min=ss_year_min_i,
-                        year_max=ss_year_max_i,
-                        has_abstract=int(has_abstract_flag),
-                    )
+                ss_papers = page_result.papers
+                total_count = page_result.total_count
 
             else:
                 ss_papers, total_count = await _run_sync(
@@ -3152,31 +3147,16 @@ async def search(
             )
 
         elif ss_mode == "bulk" and page_i > 1:
-            previous_page = page_i - 1
-
-            if previous_page == 1:
-                previous_token = None
-            else:
-                previous_token = _ss_get_token_for_page(
-                    q,
-                    n=n,
-                    sort=ss_api_sort,
-                    page=previous_page,
-                    year_min=ss_year_min_i,
-                    year_max=ss_year_max_i,
-                    has_abstract=int(has_abstract_flag),
-                )
-
-            if previous_page == 1 or previous_token:
+            if page_result.previous_state_id:
                 previous_url = _build_url(
                     "/search",
                     {
                         "q": q,
                         "source": "semantic_scholar",
                         "n": n,
-                        "page": previous_page,
+                        "page": page_i - 1,
                         "sort": ui_sort,
-                        "token": previous_token,
+                        "ss_state": page_result.previous_state_id,
                         "year_min": year_min,
                         "year_max": year_max,
                         "has_abstract": has_abstract,
@@ -3193,15 +3173,16 @@ async def search(
                         "n": n,
                         "page": page_i + 1,
                         "sort": ui_sort,
-                        "token": next_token,
+                        "ss_state": page_result.next_state_id,
                         "year_min": year_min,
                         "year_max": year_max,
                         "has_abstract": has_abstract,
                     },
                 )
-                if next_token
+                if page_result.next_state_id
                 else None
             )
+
         else:
             next_url = (
                 _build_url(
@@ -3256,6 +3237,7 @@ async def search(
         ctx.update(
             {
                 "papers": papers,
+                "ss_state": page_result.state_id if ss_mode == "bulk" else None,
                 "mesh_suggestions": [],
                 "concept_suggestions": [],
                 "total_count": total_count,
@@ -3576,6 +3558,13 @@ async def create_export_job(
     has_abs_i = int(has_abstract or 0)
     job_token = (request.query_params.get("token") or "").strip()
 
+    job_ss_state = ""
+
+    if source == "semantic_scholar" and ss_mode == "bulk":
+        job_ss_state = (
+            request.query_params.get("ss_state") or ""
+        ).strip()
+
     if year_min_i is not None and year_max_i is not None and year_min_i > year_max_i:
         raise HTTPException(422, "year_min must be <= year_max")
 
@@ -3611,6 +3600,7 @@ async def create_export_job(
             "updated_at": str(now),
             "mesh_mode": mesh_mode,
             "token": job_token,
+            "ss_state": job_ss_state,
         },
     )
     await ARQ_REDIS.expire(key, 24 * 3600)
@@ -4307,47 +4297,46 @@ async def export(
                             )
 
                 else:
-                    token = (params.get("token") or "").strip() or None
+                    state_id = (
+                        params.get("ss_state") or ""
+                    ).strip() or None
 
-                    cache_key = make_cache_key(
-                        "export:semantic_scholar:page",
-                        {
-                            "q": q,
-                            "page": page,
-                            "token": token or "",
-                            "n": n,
-                            "mode": ss_mode,
-                            "sort": ss_api_sort,
-                            "year_min": year_min_i,
-                            "year_max": year_max_i,
-                            "has_abstract": has_abstract_flag,
-                        },
-                    )
-                    cached = await cache_get_json(redis, cache_key) if redis else None
-                    if cached:
-                        papers = [
-                            Paper.from_dict(d) for d in cached if isinstance(d, dict)
-                        ]
-                    else:
-                        papers, _total, _next_token = await _run_sync(
-                            search_semantic_scholar_bulk,
-                            q,
-                            n=n,
-                            token=token,
+                    if not state_id:
+                        raise HTTPException(
+                            status_code=400,
+                            detail=(
+                                "Pagination state is missing. "
+                                "Please start a new search."
+                            ),
+                        )
+
+                    if redis is None:
+                        raise HTTPException(
+                            status_code=503,
+                            detail="Pagination service is unavailable.",
+                        )
+
+                    try:
+                        page_result = await get_chronological_page(
+                            redis,
+                            q=q,
                             sort=ss_api_sort,
                             year_min=year_min_i,
                             year_max=year_max_i,
                             has_abstract=has_abstract_flag,
+                            page=int(page),
+                            page_size=int(n),
+                            ttl=SEMANTIC_SCHOLAR_CACHE_TTL_S,
+                            state_id=state_id,
+                            cache_only=True,
                         )
-                        papers = papers or []
+                    except SemanticScholarPaginationError as exc:
+                        raise HTTPException(
+                            status_code=409,
+                            detail=str(exc),
+                        ) from exc
 
-                        if redis:
-                            await cache_set_json(
-                                redis,
-                                cache_key,
-                                [p.to_dict() for p in papers],
-                                600,
-                            )
+                    papers = page_result.papers
 
             else:
                 ss_year_min_i = None

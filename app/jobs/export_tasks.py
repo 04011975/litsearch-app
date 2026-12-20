@@ -6,6 +6,14 @@ from app.core.normalize import normalize_papers
 
 from app.core.deduplication import deduplicate_papers
 
+from app.services.semantic_scholar_pagination import (
+    build_request_signature,
+    build_session_batch_id,
+    fetch_and_store_batch,
+    load_batch,
+    load_initial_batch,
+)
+
 import csv
 import io
 import json
@@ -1719,6 +1727,30 @@ async def _fetch_semantic_scholar_export_records(
         batch_cap = 1000
         next_token: str | None = (meta.get("token") or "").strip() or None
 
+        ss_state = (meta.get("ss_state") or "").strip()
+        session_signature: str | None = None
+        session_initial_batch_id: str | None = None
+        session_initial_batch = None
+
+        if ss_state:
+            session_signature = build_request_signature(
+                q=q,
+                sort=ss_api_sort,
+                year_min=year_min_i,
+                year_max=year_max_i,
+                has_abstract=bool(has_abstract_i),
+            )
+
+            session_initial_batch_id, session_initial_batch = (
+                await load_initial_batch(
+                    r,
+                    state_id=ss_state,
+                    request_signature=session_signature,
+                )
+            )
+
+            next_token = None
+
         batch_index = 0
         seen_tokens: set[str | None] = set()
 
@@ -1787,7 +1819,45 @@ async def _fetch_semantic_scholar_export_records(
                         "has_abstract": bool(has_abstract_i),
                     },
                 )
-                cached = await _cache_get_json(r, ck)
+
+                if ss_state:
+                    if batch_index == 1:
+                        cached = {
+                            "papers": [
+                                _paper_to_dict_safe(p)
+                                for p in session_initial_batch.papers
+                            ],
+                            "next_token": (
+                                session_initial_batch.next_token or ""
+                            ),
+                        }
+                    else:
+                        session_batch_id = build_session_batch_id(
+                            initial_batch_id=session_initial_batch_id,
+                            token=next_token,
+                        )
+
+                        session_batch = await load_batch(
+                            r,
+                            batch_id=session_batch_id,
+                            request_signature=session_signature,
+                        )
+
+                        cached = (
+                            {
+                                "papers": [
+                                    _paper_to_dict_safe(p)
+                                    for p in session_batch.papers
+                                ],
+                                "next_token": (
+                                    session_batch.next_token or ""
+                                ),
+                            }
+                            if session_batch is not None
+                            else None
+                        )
+                else:
+                    cached = await _cache_get_json(r, ck)
 
                 if cached and isinstance(cached.get("papers"), list):
                     t0_ms = _now_ms()
@@ -1854,16 +1924,37 @@ async def _fetch_semantic_scholar_export_records(
 
                     t0_ms = _now_ms()
                     with anyio.fail_after(call_timeout_s):
-                        batch, _total, returned_next_token = await _run_sync(
-                            search_semantic_scholar_bulk,
-                            q,
-                            n=want,
-                            token=next_token,
-                            sort=ss_api_sort,
-                            year_min=year_min_i,
-                            year_max=year_max_i,
-                            has_abstract=bool(has_abstract_i),
-                        )
+                        if ss_state:
+                            _, session_batch = await fetch_and_store_batch(
+                                r,
+                                q=q,
+                                sort=ss_api_sort,
+                                year_min=year_min_i,
+                                year_max=year_max_i,
+                                has_abstract=bool(has_abstract_i),
+                                request_signature=session_signature,
+                                ttl=int(
+                                    os.getenv(
+                                        "SEMANTIC_SCHOLAR_CACHE_TTL_S",
+                                        "600",
+                                    )
+                                ),
+                                token=next_token,
+                                initial_batch_id=session_initial_batch_id,
+                            )
+                            batch = session_batch.papers
+                            returned_next_token = session_batch.next_token
+                        else:
+                            batch, _total, returned_next_token = await _run_sync(
+                                search_semantic_scholar_bulk,
+                                q,
+                                n=want,
+                                token=next_token,
+                                sort=ss_api_sort,
+                                year_min=year_min_i,
+                                year_max=year_max_i,
+                                has_abstract=bool(has_abstract_i),
+                            )
                     batch = batch or []
                     batch = normalize_papers(batch, source="semantic_scholar")
                     ss_next_token_present = bool(returned_next_token)
@@ -1908,15 +1999,16 @@ async def _fetch_semantic_scholar_export_records(
                         },
                     )
 
-                    await _cache_set_json(
-                        r,
-                        ck,
-                        {
-                            "papers": [_paper_to_dict_safe(p) for p in batch],
-                            "next_token": returned_next_token or "",
-                        },
-                        ttl_s,
-                    )
+                    if not ss_state:
+                        await _cache_set_json(
+                            r,
+                            ck,
+                            {
+                                "papers": [_paper_to_dict_safe(p) for p in batch],
+                                "next_token": returned_next_token or "",
+                            },
+                            ttl_s,
+                        )
 
                 for p in batch:
                     pid = (getattr(p, "id", "") or "").strip()
@@ -2201,6 +2293,7 @@ async def run_export_job(ctx: dict, *, job_id: str) -> dict:
     fmt = _as_str(meta.get("fmt") or "csv")
     download_token = _as_str(meta.get("download_token"))
     tenant_id = _as_str(meta.get("tenant_id") or "anon")
+    ss_state = _as_str(meta.get("ss_state") or "").strip()
 
     collected = 0
     job_started_ms = _now_ms()

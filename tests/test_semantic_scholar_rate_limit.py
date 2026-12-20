@@ -2,15 +2,18 @@ from app.connectors.semantic_scholar import _acquire_distributed_rate_limit
 
 
 def test_distributed_rate_limit_allows_first_request():
+    calls = []
+
     class FakeRedis:
         def set(self, key, value, *, nx=False, px=None):
-            assert key == "rate_limit:semantic_scholar:global"
-            assert value == "1"
-            assert nx is True
-            assert px == 1100
+            calls.append((key, value, nx, px))
             return True
 
     _acquire_distributed_rate_limit(FakeRedis())
+
+    assert calls == [
+        ("rate_limit:semantic_scholar:global", "1", True, 2000)
+    ]
 
 
 def test_distributed_rate_limit_waits_until_slot_is_available(monkeypatch):
@@ -38,7 +41,7 @@ def test_distributed_rate_limit_waits_until_slot_is_available(monkeypatch):
     _acquire_distributed_rate_limit(FakeRedis())
 
     assert attempts == 2
-    assert sleeps == [1.1]
+    assert sleeps == [2.0]
 
 
 def test_distributed_rate_limit_fails_open_when_redis_errors():

@@ -5,7 +5,7 @@ from app.main import _template_base_context
 import asyncio
 import html
 import re
-
+import pytest
 
 def test_search_page_loads(client):
     r = client.get("/search")
@@ -922,7 +922,31 @@ def test_pubmed_sort_options_match_capabilities(client, monkeypatch):
     assert '<option value="date_asc"' not in r.text
 
 
-def test_epmc_search_shows_source(client):
+def test_epmc_search_shows_source(client, monkeypatch):
+    async def fake_europe_pmc_search(*args, **kwargs):
+        papers = [
+            Paper(
+                id="epmc-1",
+                source="europe_pmc",
+                title="Glioblastoma test paper",
+                authors=["Tester A"],
+                journal="Test Journal",
+                year=2021,
+                abstract="Test abstract",
+                doi=None,
+                pmcid=None,
+                url="https://europepmc.org/article/MED/1",
+                mesh_terms=[],
+                has_full_text=False,
+            )
+        ]
+        return papers, 1, None
+
+    monkeypatch.setattr(
+        "app.main._europe_pmc_search_compat_async",
+        fake_europe_pmc_search,
+    )
+
     r = client.get(
         "/search",
         params={
@@ -935,8 +959,10 @@ def test_epmc_search_shows_source(client):
             "has_abstract": 1,
         },
     )
+
     assert r.status_code == 200
     assert "Europe PMC" in r.text
+    assert "Glioblastoma test paper" in r.text
 
 
 def test_europe_pmc_previous_navigation_goes_to_previous_page(client, monkeypatch):
@@ -2252,8 +2278,17 @@ def test_semantic_scholar_relevance_disables_year_filter(client, monkeypatch):
 
 
 def test_semantic_scholar_bulk_page_beyond_relevance_window_is_not_clamped(
-    client, monkeypatch
+    client,
+    monkeypatch,
+    ss_pagination_redis,
 ):
+    from app.services.semantic_scholar_pagination import (
+        SemanticScholarPageState,
+        build_request_signature,
+        page_state_cache_key,
+    )
+    import json
+
     calls = []
 
     def fake_semantic_scholar_bulk_search(*args, **kwargs):
@@ -2280,8 +2315,34 @@ def test_semantic_scholar_bulk_page_beyond_relevance_window_is_not_clamped(
         return papers, 5000, "next-page-token"
 
     monkeypatch.setattr(
-        "app.main.search_semantic_scholar_bulk",
+        "app.services.semantic_scholar_pagination.search_semantic_scholar_bulk",
         fake_semantic_scholar_bulk_search,
+    )
+
+    state_id = "current-page-state"
+
+    request_signature = build_request_signature(
+        q="glioblastoma",
+        sort="publicationDate:desc",
+        year_min=None,
+        year_max=None,
+        has_abstract=False,
+    )
+
+    state = SemanticScholarPageState(
+        batch_id=None,
+        offset=0,
+        page=201,
+        page_size=5,
+        previous_state_id="previous-page-state",
+        pending_token="current-page-token",
+    )
+
+    ss_pagination_redis.data[page_state_cache_key(state_id)] = json.dumps(
+        {
+            "request_signature": request_signature,
+            "state": state.to_dict(),
+        }
     )
 
     r = client.get(
@@ -2292,13 +2353,13 @@ def test_semantic_scholar_bulk_page_beyond_relevance_window_is_not_clamped(
             "page": 201,
             "n": 5,
             "sort": "date_desc",
-            "token": "current-page-token",
+            "ss_state": state_id,
         },
     )
 
     assert r.status_code == 200
     assert len(calls) == 1
-    assert calls[0]["n"] == 5
+    assert calls[0]["n"] == 1000
     assert calls[0]["token"] == "current-page-token"
 
     assert int(r.context["page"]) == 201
@@ -2310,13 +2371,19 @@ def test_semantic_scholar_bulk_page_beyond_relevance_window_is_not_clamped(
     assert ">Last</a>" not in r.text
 
     assert r.context["next_url"] is not None
-    assert "page=202" in r.context["next_url"]
-    assert "token=next-page-token" in r.context["next_url"]
-    assert ">Next</a>" in r.text
 
     from html import unescape
     from urllib.parse import parse_qs, urlsplit
     import re
+
+    next_params = parse_qs(
+        urlsplit(r.context["next_url"]).query
+    )
+
+    assert next_params["page"] == ["202"]
+    assert next_params["ss_state"][0] != state_id
+    assert "token" not in next_params
+    assert ">Next</a>" in r.text
 
     export_links = re.findall(
         r'href="(/export/(?:csv|ris)\?[^"]+)"',
@@ -2339,7 +2406,8 @@ def test_semantic_scholar_bulk_page_beyond_relevance_window_is_not_clamped(
         assert params["page"] == ["201"]
         assert params["n"] == ["5"]
         assert params["sort"] == ["date_desc"]
-        assert params["token"] == ["current-page-token"]
+        assert params["ss_state"] == [state_id]
+        assert "token" not in params
 
     assert export_formats == {
         "/export/csv",
@@ -2347,7 +2415,11 @@ def test_semantic_scholar_bulk_page_beyond_relevance_window_is_not_clamped(
     }
 
 
-def test_semantic_scholar_bulk_enables_year_filter(client, monkeypatch):
+def test_semantic_scholar_bulk_enables_year_filter(
+    client,
+    monkeypatch,
+    ss_pagination_redis,
+):
     calls = []
 
     def fake_semantic_scholar_bulk(*args, **kwargs):
@@ -2355,7 +2427,7 @@ def test_semantic_scholar_bulk_enables_year_filter(client, monkeypatch):
         return [], 0, None
 
     monkeypatch.setattr(
-        "app.main.search_semantic_scholar_bulk",
+        "app.services.semantic_scholar_pagination.search_semantic_scholar_bulk",
         fake_semantic_scholar_bulk,
     )
 
@@ -2396,7 +2468,7 @@ def test_semantic_scholar_bulk_enables_year_filter(client, monkeypatch):
     args, kwargs = calls[0]
 
     assert args == ("glioblastoma",)
-    assert kwargs["n"] == 5
+    assert kwargs["n"] == 1000
     assert kwargs["token"] is None
     assert kwargs["sort"] == "publicationDate:desc"
     assert kwargs["year_min"] == 2020
@@ -2405,7 +2477,9 @@ def test_semantic_scholar_bulk_enables_year_filter(client, monkeypatch):
 
 
 def test_semantic_scholar_bulk_without_next_token_disables_next_navigation(
-    client, monkeypatch
+    client,
+    monkeypatch,
+    ss_pagination_redis,
 ):
     calls = []
 
@@ -2427,46 +2501,80 @@ def test_semantic_scholar_bulk_without_next_token_disables_next_navigation(
                 mesh_terms=[],
                 has_full_text=False,
             )
-            for i in range(5)
+            for i in range(10)
         ]
 
         return papers, 100, None
 
     monkeypatch.setattr(
-        "app.main.search_semantic_scholar_bulk",
+        "app.services.semantic_scholar_pagination.search_semantic_scholar_bulk",
         fake_semantic_scholar_bulk_search,
     )
 
-    r = client.get(
+    page_1 = client.get(
         "/search",
         params={
             "q": "glioblastoma",
             "source": "semantic_scholar",
-            "page": 2,
+            "page": 1,
             "n": 5,
             "sort": "date_desc",
-            "token": "current-page-token",
         },
     )
 
-    assert r.status_code == 200
+    assert page_1.status_code == 200
     assert len(calls) == 1
-    assert calls[0]["token"] == "current-page-token"
+    assert calls[0]["n"] == 1000
+    assert calls[0]["token"] is None
 
-    assert r.context["ss_mode"] == "bulk"
-    assert int(r.context["page"]) == 2
-    assert r.context["total_count"] == 100
-    assert r.context["total_pages"] == 20
-    assert r.context["next_url"] is None
+    assert [p["id"] for p in page_1.context["papers"]] == [
+        f"ss-bulk-final-{i}" for i in range(5)
+    ]
 
-    assert ">Next</a>" not in r.text
-    assert '<span class="muted">Next</span>' in r.text
+    assert page_1.context["next_url"] is not None
+    assert ">Next</a>" in page_1.text
+
+    page_2 = client.get(page_1.context["next_url"])
+
+    assert page_2.status_code == 200
+    assert len(calls) == 1
+
+    assert [p["id"] for p in page_2.context["papers"]] == [
+        f"ss-bulk-final-{i}" for i in range(5, 10)
+    ]
+
+    assert page_2.context["ss_mode"] == "bulk"
+    assert int(page_2.context["page"]) == 2
+    assert page_2.context["total_count"] == 100
+    assert page_2.context["total_pages"] == 20
+    assert page_2.context["next_url"] is None
+
+    assert ">Next</a>" not in page_2.text
+    assert '<span class="muted">Next</span>' in page_2.text
 
 
-def test_semantic_scholar_bulk_previous_navigation_uses_cached_token(
-    client, monkeypatch
+def test_semantic_scholar_bulk_previous_navigation_uses_cached_state(
+    client,
+    monkeypatch,
+    ss_pagination_redis,
 ):
+    from urllib.parse import parse_qs, urlsplit
+
+    calls = []
+
     def fake_semantic_scholar_bulk(*args, **kwargs):
+        token = kwargs.get("token")
+        calls.append(token)
+
+        if token is None:
+            indices = range(7)
+            next_token = "second-batch-token"
+        elif token == "second-batch-token":
+            indices = range(7, 15)
+            next_token = None
+        else:
+            pytest.fail(f"Unexpected token: {token}")
+
         papers = [
             Paper(
                 id=f"ss-bulk-{i}",
@@ -2482,43 +2590,106 @@ def test_semantic_scholar_bulk_previous_navigation_uses_cached_token(
                 mesh_terms=[],
                 has_full_text=False,
             )
-            for i in range(5)
+            for i in indices
         ]
-        return papers, 50, "next-page-token"
+
+        return papers, 15, next_token
 
     monkeypatch.setattr(
-        "app.main.search_semantic_scholar_bulk",
+        "app.services.semantic_scholar_pagination.search_semantic_scholar_bulk",
         fake_semantic_scholar_bulk,
     )
 
-    monkeypatch.setattr(
-        "app.main._ss_get_token_for_page",
-        lambda *args, **kwargs: "previous-page-token",
-        raising=False,
-    )
-
-    r = client.get(
+    page_1 = client.get(
         "/search",
         params={
             "q": "glioblastoma",
             "source": "semantic_scholar",
-            "page": 3,
+            "page": 1,
             "n": 5,
             "sort": "date_desc",
-            "token": "current-page-token",
         },
     )
 
-    assert r.status_code == 200
-    assert ">Previous</a>" in r.text
-    assert "page=2" in r.text
-    assert "token=previous-page-token" in r.text
+    assert page_1.status_code == 200
+    assert calls == [None]
+
+    assert [p["id"] for p in page_1.context["papers"]] == [
+        f"ss-bulk-{i}" for i in range(5)
+    ]
+
+    assert page_1.context["next_url"] is not None
+
+    page_2 = client.get(page_1.context["next_url"])
+
+    assert page_2.status_code == 200
+    assert calls == [None, "second-batch-token"]
+
+    assert [p["id"] for p in page_2.context["papers"]] == [
+        f"ss-bulk-{i}" for i in range(5, 10)
+    ]
+
+    assert page_2.context["next_url"] is not None
+
+    page_3 = client.get(page_2.context["next_url"])
+
+    assert page_3.status_code == 200
+    assert calls == [None, "second-batch-token"]
+
+    assert [p["id"] for p in page_3.context["papers"]] == [
+        f"ss-bulk-{i}" for i in range(10, 15)
+    ]
+
+    assert page_3.context["next_url"] is None
+    assert page_3.context["previous_url"] is not None
+    assert ">Previous</a>" in page_3.text
+
+    previous_params = parse_qs(
+        urlsplit(page_3.context["previous_url"]).query
+    )
+
+    assert previous_params["page"] == ["2"]
+    assert previous_params["ss_state"] == [
+        page_2.context["ss_state"]
+    ]
+    assert "token" not in previous_params
+
+    previous_page = client.get(
+        page_3.context["previous_url"]
+    )
+
+    assert previous_page.status_code == 200
+    assert int(previous_page.context["page"]) == 2
+
+    assert previous_page.context["papers"] == (
+        page_2.context["papers"]
+    )
+
+    assert calls == [None, "second-batch-token"]
 
 
-def test_semantic_scholar_bulk_page_two_previous_goes_to_first_page_without_token(
-    client, monkeypatch
+def test_semantic_scholar_bulk_page_two_previous_restores_first_page(
+    client,
+    monkeypatch,
+    ss_pagination_redis,
 ):
+    from urllib.parse import parse_qs, urlsplit
+
+    calls = []
+
     def fake_semantic_scholar_bulk(*args, **kwargs):
+        token = kwargs.get("token")
+        calls.append(token)
+
+        if token is None:
+            indices = range(5)
+            next_token = "second-batch-token"
+        elif token == "second-batch-token":
+            indices = range(5, 10)
+            next_token = None
+        else:
+            pytest.fail(f"Unexpected token: {token}")
+
         papers = [
             Paper(
                 id=f"ss-bulk-{i}",
@@ -2534,39 +2705,113 @@ def test_semantic_scholar_bulk_page_two_previous_goes_to_first_page_without_toke
                 mesh_terms=[],
                 has_full_text=False,
             )
-            for i in range(5)
+            for i in indices
         ]
-        return papers, 50, "next-page-token"
+
+        return papers, 10, next_token
 
     monkeypatch.setattr(
-        "app.main.search_semantic_scholar_bulk",
+        "app.services.semantic_scholar_pagination.search_semantic_scholar_bulk",
         fake_semantic_scholar_bulk,
     )
 
-    r = client.get(
+    page_1 = client.get(
         "/search",
         params={
             "q": "glioblastoma",
             "source": "semantic_scholar",
-            "page": 2,
+            "page": 1,
             "n": 5,
             "sort": "date_desc",
-            "token": "current-page-token",
         },
     )
 
-    assert r.status_code == 200
+    assert page_1.status_code == 200
+    assert calls == [None]
 
-    match = re.search(r'href="([^"]+)">Previous</a>', r.text)
+    assert [p["id"] for p in page_1.context["papers"]] == [
+        f"ss-bulk-{i}" for i in range(5)
+    ]
+
+    assert page_1.context["previous_url"] is None
+    assert page_1.context["next_url"] is not None
+
+    page_2 = client.get(page_1.context["next_url"])
+
+    assert page_2.status_code == 200
+    assert calls == [None, "second-batch-token"]
+
+    assert [p["id"] for p in page_2.context["papers"]] == [
+        f"ss-bulk-{i}" for i in range(5, 10)
+    ]
+
+    assert page_2.context["next_url"] is None
+
+    match = re.search(
+        r'href="([^"]+)">Previous</a>',
+        page_2.text,
+    )
     assert match is not None
 
     previous_href = html.unescape(match.group(1))
 
-    assert "page=1" in previous_href
-    assert "token=" not in previous_href
+    previous_params = parse_qs(
+        urlsplit(previous_href).query
+    )
+
+    assert previous_params["page"] == ["1"]
+    assert previous_params["ss_state"] == [
+        page_1.context["ss_state"]
+    ]
+    assert "token" not in previous_params
+
+    restored_page = client.get(previous_href)
+
+    assert restored_page.status_code == 200
+    assert int(restored_page.context["page"]) == 1
+
+    assert restored_page.context["papers"] == (
+        page_1.context["papers"]
+    )
+
+    assert restored_page.context["ss_state"] == (
+        page_1.context["ss_state"]
+    )
+
+    assert restored_page.context["previous_url"] is None
+
+    assert restored_page.context["next_url"] == (
+        page_1.context["next_url"]
+    )
+
+    assert calls == [None, "second-batch-token"]
 
 
-def test_openalex_search_shows_source(client):
+def test_openalex_search_shows_source(client, monkeypatch):
+    def fake_openalex_search(*args, **kwargs):
+        papers = [
+            Paper(
+                id="W123456789",
+                source="openalex",
+                title="Machine learning test paper",
+                authors=["Tester A"],
+                journal="Test Journal",
+                year=2022,
+                abstract="Test abstract",
+                doi=None,
+                pmcid=None,
+                url="https://openalex.org/W123456789",
+                mesh_terms=[],
+                has_full_text=False,
+            )
+        ]
+        return papers, 1
+
+    monkeypatch.setattr(
+        "app.main.openalex_search",
+        fake_openalex_search,
+    )
+
     r = client.get(
         "/search",
         params={
@@ -2578,8 +2823,10 @@ def test_openalex_search_shows_source(client):
             "year_max": "2023",
         },
     )
+
     assert r.status_code == 200
     assert "OpenAlex" in r.text
+    assert "Machine learning test paper" in r.text
 
 
 def test_pubmed_export_csv_current_page(client):
