@@ -533,3 +533,82 @@ def test_europe_pmc_fetch_detail_does_not_retry_missing_publication(
         assert result is None
         assert mock_get.call_count == 1
         mock_sleep.assert_not_called()
+
+def test_map_result_extracts_nested_journal_title():
+    item = {
+        "pmid": "12345678",
+        "title": "Test paper",
+        "journalInfo": {
+            "journal": {
+                "title": "Journal of Thoracic Oncology",
+            }
+        },
+    }
+
+    paper = _map_result_json_to_paper(item)
+
+    assert paper.journal == "Journal of Thoracic Oncology"
+
+
+def test_map_result_preserves_top_level_journal_title():
+    item = {
+        "pmid": "12345678",
+        "title": "Test paper",
+        "journalTitle": "Test Journal",
+    }
+
+    paper = _map_result_json_to_paper(item)
+
+    assert paper.journal == "Test Journal"
+
+
+def test_map_result_prioritizes_nested_journal_title():
+    item = {
+        "pmid": "12345678",
+        "title": "Test paper",
+        "journalTitle": "Abbreviated Journal",
+        "journalInfo": {
+            "journal": {
+                "title": "Full Journal Title",
+            }
+        },
+    }
+
+    paper = _map_result_json_to_paper(item)
+
+    assert paper.journal == "Full Journal Title"
+
+
+def test_map_result_handles_missing_journal_metadata():
+    item = {
+        "pmid": "12345678",
+        "title": "Test paper",
+    }
+
+    paper = _map_result_json_to_paper(item)
+
+    assert paper.journal == ""
+
+
+def test_map_result_handles_null_journal_metadata():
+    for journal_info in (
+        None,
+        {"journal": None},
+        {"journal": {"title": None}},
+    ):
+        item = {
+            "pmid": "12345678",
+            "title": "Test paper",
+            "journalTitle": None,
+            "journalInfo": journal_info,
+        }
+
+        paper = _map_result_json_to_paper(item)
+
+        assert paper.journal == ""
+
+        item["journalTitle"] = "Fallback Journal"
+
+        paper = _map_result_json_to_paper(item)
+
+        assert paper.journal == "Fallback Journal"

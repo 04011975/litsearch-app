@@ -162,7 +162,15 @@ def _map_result_json_to_paper(item: dict) -> Paper:
 
     title = str(item.get("title") or "").strip()
     author_string = str(item.get("authorString") or "").strip()
-    journal = str(item.get("journalTitle") or "").strip()
+
+    journal_info = item.get("journalInfo") or {}
+    journal_data = journal_info.get("journal") or {}
+
+    journal = (
+        str(journal_data.get("title") or "").strip()
+        or str(item.get("journalTitle") or "").strip()
+    )
+
     pub_year = item.get("pubYear")
     doi = str(item.get("doi") or "").strip()
     abstract = _normalize_abstract_text(item.get("abstractText"))
