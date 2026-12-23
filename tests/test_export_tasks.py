@@ -958,3 +958,125 @@ def test_semantic_scholar_async_relevance_export_result_window(
     assert summary["ss_mode_for_summary"] == "relevance"
     assert summary["requested_limit"] == requested_limit
     assert summary["ss_effective_limit"] == expected_count
+
+
+def test_europe_pmc_async_export_uses_batches_of_200(monkeypatch):
+    from app.models.paper import Paper
+
+    monkeypatch.setenv("EPMC_EXPORT_BATCH_SIZE", "200")
+
+    api_calls = []
+
+    async def fake_async_noop(*args, **kwargs):
+        return None
+
+    async def fake_cache_get_json(*args, **kwargs):
+        return None
+
+    def fake_europe_pmc_search(*args, **kwargs):
+        n = kwargs["n"]
+        cursor = kwargs["cursor"]
+
+        start = {
+            "*": 0,
+            "cursor-200": 200,
+            "cursor-400": 400,
+        }[cursor]
+
+        api_calls.append((n, cursor))
+
+        papers = [
+            Paper(
+                id=str(10000000 + i),
+                source="europe_pmc",
+                title=f"Test publication {i}",
+                authors=["Test Author"],
+                journal="Test Journal",
+                year=2025,
+                doi=f"10.1234/test-{i}",
+            )
+            for i in range(start, start + n)
+        ]
+
+        return papers, 1000, f"cursor-{start + n}"
+
+    monkeypatch.setattr(
+        export_tasks,
+        "set_job_progress",
+        fake_async_noop,
+    )
+    monkeypatch.setattr(
+        export_tasks,
+        "_throttle_or_sleep",
+        fake_async_noop,
+    )
+    monkeypatch.setattr(
+        export_tasks,
+        "_cache_get_json",
+        fake_cache_get_json,
+    )
+    monkeypatch.setattr(
+        export_tasks,
+        "_cache_set_json",
+        fake_async_noop,
+    )
+    monkeypatch.setattr(
+        export_tasks,
+        "europe_pmc_search",
+        fake_europe_pmc_search,
+    )
+
+    cache_stats = {
+        "cache_hit_batches": 0,
+        "cache_miss_batches": 0,
+        "cache_hit_records": 0,
+        "api_fetched_records": 0,
+        "epmc_page_cache_hit_batches": 0,
+        "epmc_page_cache_miss_batches": 0,
+        "epmc_page_cache_hit_records": 0,
+        "epmc_api_fetched_records": 0,
+        "epmc_pages_fetched": 0,
+    }
+
+    papers, cursor_info = asyncio.run(
+        export_tasks._fetch_europe_pmc_export_records(
+            r=object(),
+            job_id="test-job",
+            source="europe_pmc",
+            q="cancer",
+            sort="relevance",
+            limit=450,
+            meta={
+                "year_min": "",
+                "year_max": "",
+                "has_abstract": "0",
+                "mesh": "",
+                "mesh_mode": "or",
+            },
+            tenant_id="test-tenant",
+            cache_stats=cache_stats,
+            metrics=object(),
+        )
+    )
+
+    assert api_calls == [
+        (200, "*"),
+        (200, "cursor-200"),
+        (50, "cursor-400"),
+    ]
+
+    assert len(papers) == 450
+    assert len({paper.id for paper in papers}) == 450
+
+    assert [paper.doi for paper in papers] == [
+        f"10.1234/test-{i}"
+        for i in range(450)
+    ]
+
+    assert cache_stats["epmc_pages_fetched"] == 3
+    assert cache_stats["epmc_api_fetched_records"] == 450
+    assert cache_stats["epmc_page_cache_miss_batches"] == 3
+    assert cache_stats["epmc_page_cache_hit_batches"] == 0
+
+    assert cursor_info["cursor"] == "cursor-450"
+    assert cursor_info["final_cursor_present"] is True

@@ -227,7 +227,7 @@ def europe_pmc_search(
     if not epmc_query:
         return [], 0, None
 
-    page_size = max(1, min(int(n), 100))
+    page_size = max(1, min(int(n), 200))
     cursor_mark = (cursor or "").strip() or None
 
     params: dict[str, Any] = {

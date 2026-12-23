@@ -970,7 +970,7 @@ async def _fetch_europe_pmc_export_records(
     EPMC_TENANT_RPM = int(os.getenv("EPMC_TENANT_RPM", "600"))
     EPMC_GLOBAL_RPM = int(os.getenv("EPMC_GLOBAL_RPM", "3000"))
     EPMC_EXPORT_CACHE_TTL_S = int(os.getenv("EPMC_EXPORT_CACHE_TTL_S", "600"))
-    batch_cap = max(25, min(int(os.getenv("EPMC_EXPORT_BATCH_SIZE", "100")), 100))
+    batch_cap = max(25, min(int(os.getenv("EPMC_EXPORT_BATCH_SIZE", "100")), 200))
     page_no = 1
 
     while len(papers) < limit and cursor:

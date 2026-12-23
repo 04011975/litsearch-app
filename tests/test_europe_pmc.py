@@ -1,5 +1,6 @@
-from app.connectors.europe_pmc import _map_result_json_to_paper
+import pytest
 
+from app.connectors.europe_pmc import _map_result_json_to_paper
 
 def test_map_result_normalizes_escaped_subscript_markup_in_abstract():
     item = {
@@ -612,3 +613,58 @@ def test_map_result_handles_null_journal_metadata():
         paper = _map_result_json_to_paper(item)
 
         assert paper.journal == "Fallback Journal"
+
+
+@pytest.mark.parametrize(
+    "requested_size, expected_size",
+    [
+        (0, 1),
+        (10, 10),
+        (100, 100),
+        (150, 150),
+        (200, 200),
+        (500, 200),
+        (1000, 200),
+    ],
+)
+def test_europe_pmc_search_respects_batch_size(
+    monkeypatch,
+    requested_size,
+    expected_size,
+):
+    from unittest.mock import Mock
+
+    import app.connectors.europe_pmc as europe_pmc
+
+    response = Mock()
+    response.status_code = 200
+    response.content = b"response"
+    response.json.return_value = {
+        "hitCount": 0,
+        "resultList": {
+            "result": [],
+        },
+    }
+
+    mock_get = Mock(return_value=response)
+
+    monkeypatch.setattr(
+        europe_pmc._session,
+        "get",
+        mock_get,
+    )
+
+    europe_pmc.europe_pmc_search(
+        "cancer",
+        n=requested_size,
+        cursor="*",
+        sort="relevance",
+    )
+
+    mock_get.assert_called_once()
+
+    params = mock_get.call_args.kwargs["params"]
+
+    assert int(params["pageSize"]) == expected_size
+    assert params["resultType"] == "core"
+    assert params["cursorMark"] == "*"
