@@ -2115,13 +2115,148 @@ def test_semantic_scholar_relevance_previous_navigation(client, monkeypatch):
 
     assert r.status_code == 200
     assert ">Previous</a>" in r.text
-    assert 'id="goto_page_input"' in r.text
-    assert 'id="goto_page_input"\n      type="number"\n      name="page"' in r.text
-    assert (
-        'name="page"\n      value="2"\n      min="1"\n      max="10"\n      style="width: 5rem;"\n      disabled'
-        in r.text
-    )
+
+    goto_form = r.text.split('id="goto_form"', 1)[1].split(
+        "</form>", 1
+    )[0]
+
+    goto_input = goto_form.split('id="goto_page_input"', 1)[1].split(
+        ">", 1
+    )[0]
+
+    assert 'type="number"' in goto_input
+    assert 'name="page"' in goto_input
+    assert 'value="2"' in goto_input
+    assert 'min="1"' in goto_input
+    assert 'max="10"' in goto_input
+    assert "disabled" not in goto_input
+
+    goto_button = goto_form.split("<button", 1)[1].split(
+        ">", 1
+    )[0]
+
+    assert 'type="submit"' in goto_button
+    assert "disabled" not in goto_button
+
     assert "page=1" in r.text
+
+
+def test_semantic_scholar_relevance_rate_limit_error_ui(
+    client, monkeypatch
+):
+    from app.connectors.semantic_scholar import SemanticScholarError
+
+    def fake_semantic_scholar_search(*args, **kwargs):
+        raise SemanticScholarError(
+            "Semantic Scholar rate limit reached (HTTP 429)"
+        )
+
+    monkeypatch.setattr(
+        "app.main.search_semantic_scholar",
+        fake_semantic_scholar_search,
+    )
+
+    r = client.get(
+        "/search",
+        params={
+            "q": "machine learning cancer",
+            "source": "semantic_scholar",
+            "page": 2,
+            "n": 10,
+            "sort": "relevance",
+        },
+    )
+
+    assert r.status_code == 200
+    assert r.context["request_failed"] is True
+    assert r.context["papers"] == []
+    assert r.context["page"] == 2
+
+    assert "Semantic Scholar rate limit reached (HTTP 429)" in r.text
+    assert "Semantic Scholar request failed." in r.text
+
+    assert "records retrieved" not in r.text
+    assert "No records retrieved." not in r.text
+
+    assert 'id="goto_form"' not in r.text
+    assert 'id="goto_page_input"' not in r.text
+
+    assert ">Previous</a>" not in r.text
+    assert ">Next</a>" not in r.text
+    assert ">Last</a>" not in r.text
+
+    assert "CSV (current page)" not in r.text
+    assert "RIS (current page)" not in r.text
+
+    assert 'id="export_limit"' not in r.text
+    assert 'id="export_fmt"' not in r.text
+    assert 'id="export_start_btn"' not in r.text
+
+
+def test_semantic_scholar_relevance_direct_page_jump(client, monkeypatch):
+    calls = []
+
+    def fake_semantic_scholar_search(*args, **kwargs):
+        calls.append((args, kwargs))
+
+        offset = (kwargs["page"] - 1) * kwargs["n"]
+
+        papers = [
+            Paper(
+                id=f"ss-{i}",
+                source="semantic_scholar",
+                title=f"Semantic Scholar paper {i}",
+                authors=["Tester A"],
+                journal="Test Journal",
+                year=2024,
+                abstract="Test abstract",
+                doi=None,
+                pmcid=None,
+                url=f"https://www.semanticscholar.org/paper/{i}",
+                mesh_terms=[],
+                has_full_text=False,
+            )
+            for i in range(offset, offset + kwargs["n"])
+        ]
+
+        return papers, 5000
+
+    monkeypatch.setattr(
+        "app.main.search_semantic_scholar",
+        fake_semantic_scholar_search,
+    )
+
+    r = client.get(
+        "/search",
+        params={
+            "q": "glioblastoma",
+            "source": "semantic_scholar",
+            "page": 50,
+            "n": 10,
+            "sort": "relevance",
+            "has_abstract": 1,
+        },
+    )
+
+    assert r.status_code == 200
+    assert len(calls) == 1
+
+    args, kwargs = calls[0]
+
+    assert args[0] == "glioblastoma"
+    assert kwargs["page"] == 50
+    assert kwargs["n"] == 10
+    assert kwargs["has_abstract"] is True
+
+    assert r.context["page"] == 50
+    assert r.context["total_pages"] == 100
+    assert r.context["supports_page_jump"] is True
+    assert r.context["sort"] == "relevance"
+
+    assert "Semantic Scholar paper 490</h3>" in r.text
+    assert "Semantic Scholar paper 499</h3>" in r.text
+    assert "Semantic Scholar paper 489</h3>" not in r.text
+    assert "Semantic Scholar paper 500</h3>" not in r.text
 
 
 def test_semantic_scholar_relevance_page_beyond_result_window_is_clamped(
@@ -2476,10 +2611,12 @@ def test_semantic_scholar_bulk_enables_year_filter(
     assert kwargs["has_abstract"] is True
 
 
+@pytest.mark.parametrize("sort", ["date_desc", "date_asc"])
 def test_semantic_scholar_bulk_without_next_token_disables_next_navigation(
     client,
     monkeypatch,
     ss_pagination_redis,
+    sort,
 ):
     calls = []
 
@@ -2518,7 +2655,7 @@ def test_semantic_scholar_bulk_without_next_token_disables_next_navigation(
             "source": "semantic_scholar",
             "page": 1,
             "n": 5,
-            "sort": "date_desc",
+            "sort": sort,
         },
     )
 
@@ -2531,8 +2668,23 @@ def test_semantic_scholar_bulk_without_next_token_disables_next_navigation(
         f"ss-bulk-final-{i}" for i in range(5)
     ]
 
-    assert page_1.context["next_url"] is not None
-    assert ">Next</a>" in page_1.text
+    assert page_1.context["supports_page_jump"] is False
+
+    goto_form = page_1.text.split('id="goto_form"', 1)[1].split(
+        "</form>", 1
+    )[0]
+
+    goto_input = goto_form.split('id="goto_page_input"', 1)[1].split(
+        ">", 1
+    )[0]
+
+    assert "disabled" in goto_input
+
+    goto_button = goto_form.split("<button", 1)[1].split(
+        ">", 1
+    )[0]
+
+    assert "disabled" in goto_button
 
     page_2 = client.get(page_1.context["next_url"])
 
@@ -2551,6 +2703,24 @@ def test_semantic_scholar_bulk_without_next_token_disables_next_navigation(
 
     assert ">Next</a>" not in page_2.text
     assert '<span class="muted">Next</span>' in page_2.text
+
+    assert page_2.context["supports_page_jump"] is False
+
+    goto_form = page_2.text.split('id="goto_form"', 1)[1].split(
+        "</form>", 1
+    )[0]
+
+    goto_input = goto_form.split('id="goto_page_input"', 1)[1].split(
+        ">", 1
+    )[0]
+
+    assert "disabled" in goto_input
+
+    goto_button = goto_form.split("<button", 1)[1].split(
+        ">", 1
+    )[0]
+
+    assert "disabled" in goto_button
 
 
 def test_semantic_scholar_bulk_previous_navigation_uses_cached_state(

@@ -3108,6 +3108,7 @@ async def search(
                     "total_count": 0,
                     "total_pages": 1,
                     "error": str(exc),
+                    "request_failed": True,
                     "warning": None,
                     "next_url": None,
                     "last_url": None,

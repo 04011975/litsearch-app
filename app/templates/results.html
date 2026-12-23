@@ -290,7 +290,7 @@
 {% if ss_failed %}
   <div style="margin: 0.75rem 0;">
     <strong>Semantic Scholar request failed.</strong>
-    Pagination may be temporarily unavailable because the Semantic Scholar API rate limit was reached. Please retry in a few moments or use another source.
+    Search results, pagination and export are temporarily unavailable for this request. Please retry in a few moments or use another source.
   </div>
 {% else %}
 
@@ -453,8 +453,10 @@
         title="Europe PMC uses cursor-based pagination; the server derives cursors from Redis to support direct page navigation."
       {% elif current_source == "europe_pmc" %}
         title="Europe PMC uses cursor-based pagination; direct page navigation is not available without server-side cursor caching."
+      {% elif current_source == "semantic_scholar" and supports_page_jump %}
+        title="Navigate directly to a results page within the first 1000 Semantic Scholar relevance results."
       {% elif current_source == "semantic_scholar" %}
-        title="Direct page navigation is unavailable for Semantic Scholar. Relevance mode is capped, and chronological mode uses token-based pagination."
+        title="Direct page navigation is unavailable in chronological mode because Semantic Scholar uses token-based pagination."irect page navigation is unavailable for Semantic Scholar. Relevance mode is capped, and chronological mode uses token-based pagination."
       {% else %}
         title="Navigate directly to a specified results page."
       {% endif %}

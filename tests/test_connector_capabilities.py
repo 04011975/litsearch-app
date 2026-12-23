@@ -47,7 +47,7 @@ def test_semantic_scholar_relevance_capabilities():
     assert capabilities.supported_sorts == ("relevance",)
     assert capabilities.supports_previous is True
     assert capabilities.supports_last is False
-    assert capabilities.supports_page_jump is False
+    assert capabilities.supports_page_jump is True
     assert capabilities.max_result_window == 1000
 
 
