@@ -45,19 +45,22 @@ def normalize_authors(value: Any) -> list[str]:
 
 
 def normalize_year(value: Any) -> int | None:
-    if value is None:
+    if value is None or isinstance(value, bool):
         return None
 
     text = str(value).strip()
-    match = re.search(r"\b(18|19|20|21)\d{2}\b", text)
 
-    if not match:
-        return None
+    if re.fullmatch(r"[0-9]{1,4}", text):
+        year = int(text)
+    else:
+        match = re.search(r"\b([0-9]{4})\b", text)
 
-    try:
-        return int(match.group(0))
-    except Exception:
-        return None
+        if not match:
+            return None
+
+        year = int(match.group(1))
+
+    return year if 1 <= year <= 9999 else None
 
 
 def normalize_paper(p: Paper, *, source: str | None = None) -> Paper:

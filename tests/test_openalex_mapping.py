@@ -1,5 +1,11 @@
 
-from app.connectors.openalex import _normalize_doi
+import pytest
+
+from app.connectors.openalex import (
+    _extract_authors,
+    _extract_pmcid,
+    _normalize_doi,
+)
 
 
 def test_openalex_normalize_doi_existing_behavior():
@@ -23,6 +29,9 @@ def test_openalex_search_maps_metadata(monkeypatch):
     work = {
         "id": "https://openalex.org/W123456789",
         "doi": "https://doi.org/10.1000/example",
+        "ids": {
+            "pmcid": "https://www.ncbi.nlm.nih.gov/pmc/articles/2675494",
+        },
         "title": "Example Article",
         "publication_year": 2024,
         "authorships": [
@@ -76,7 +85,7 @@ def test_openalex_search_maps_metadata(monkeypatch):
     assert paper.url == "https://example.org/article"
     assert paper.abstract == "Example abstract"
     assert paper.concepts == ["Machine Learning"]
-
+    assert paper.pmcid == "PMC2675494"
 
 
 def test_openalex_fetch_detail_maps_metadata(monkeypatch):
@@ -85,6 +94,9 @@ def test_openalex_fetch_detail_maps_metadata(monkeypatch):
     work = {
         "id": "https://openalex.org/W123456789",
         "doi": "https://doi.org/10.1000/example",
+        "ids": {
+            "pmcid": "https://www.ncbi.nlm.nih.gov/pmc/articles/2675494",
+        },
         "title": "Example Article",
         "publication_year": 2024,
         "authorships": [
@@ -131,7 +143,7 @@ def test_openalex_fetch_detail_maps_metadata(monkeypatch):
     assert paper.url == "https://example.org/article"
     assert paper.abstract == "Example abstract"
     assert paper.concepts == ["Machine Learning"]
-
+    assert paper.pmcid == "PMC2675494"
 
 
 def test_openalex_fetch_detail_uses_requested_id_when_response_id_missing(
@@ -163,3 +175,93 @@ def test_openalex_fetch_detail_uses_requested_id_when_response_id_missing(
     assert paper.id == "W123456789"
     assert paper.title == "Article Without Response ID"
     assert paper.source == "openalex"
+    assert paper.pmcid is None
+
+
+def test_openalex_extract_authors_decodes_html_entities():
+    work = {
+        "authorships": [
+            {"author": {"display_name": "Gr&uuml;ndner Julian"}},
+            {"author": {"display_name": "Hans‐Ulrich Prokosch"}},
+            {"author": {"display_name": "St&uuml;rzl Michael"}},
+            {"author": {"display_name": "Roland S. Croner"}},
+            {"author": {"display_name": "Jan Christoph"}},
+            {"author": {"display_name": "Dennis Toddenroth"}},
+            {"author": {"display_name": ""}},
+            {"author": {"display_name": None}},
+            {"author": {}},
+            {},
+        ]
+    }
+
+    assert _extract_authors(work) == [
+        "Gründner Julian",
+        "Hans‐Ulrich Prokosch",
+        "Stürzl Michael",
+        "Roland S. Croner",
+        "Jan Christoph",
+        "Dennis Toddenroth",
+    ]
+
+    assert _extract_authors({}) == []
+    assert _extract_authors({"authorships": []}) == []
+    assert _extract_authors({"authorships": None}) == []
+
+
+@pytest.mark.parametrize(
+    "work, expected",
+    [
+        (
+            {"ids": {"pmcid": "https://www.ncbi.nlm.nih.gov/pmc/articles/2675494"}},
+            "PMC2675494",
+        ),
+        (
+            {"ids": {"pmcid": "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC2675494/"}},
+            "PMC2675494",
+        ),
+        (
+            {"ids": {"pmcid": "https://pmc.ncbi.nlm.nih.gov/articles/PMC8829812/"}},
+            "PMC8829812",
+        ),
+        ({"ids": {"pmcid": "PMC9613681"}}, "PMC9613681"),
+        ({"ids": {"pmcid": "pmc9613681"}}, "PMC9613681"),
+        ({"ids": {"pmcid": " PMC9613681 "}}, "PMC9613681"),
+        ({}, None),
+        ({"ids": None}, None),
+        ({"ids": {}}, None),
+        ({"ids": []}, None),
+        ({"ids": {"pmcid": None}}, None),
+        ({"ids": {"pmcid": ""}}, None),
+        ({"ids": {"pmcid": "   "}}, None),
+        ({"ids": {"pmcid": 2675494}}, None),
+        ({"ids": {"pmcid": "2675494"}}, None),
+        ({"ids": {"pmcid": "invalid-pmcid"}}, None),
+        ({"ids": {"pmcid": "PMC0"}}, None),
+        ({"ids": {"pmcid": "PMC123ABC"}}, None),
+        (
+            {"ids": {"pmcid": "https://example.org/articles/PMC2675494"}},
+            None,
+        ),
+        (
+            {"ids": {"pmcid": "https://www.ncbi.nlm.nih.gov/pmc/articles/2675494/extra"}},
+            None,
+        ),
+        (
+            {"ids": {"pmid": "https://pubmed.ncbi.nlm.nih.gov/2675494"}},
+            None,
+        ),
+        (
+            {
+                "locations": [
+                    {
+                        "landing_page_url":
+                            "https://pmc.ncbi.nlm.nih.gov/articles/PMC2675494/"
+                    }
+                ]
+            },
+            None,
+        ),
+    ],
+)
+def test_openalex_extract_pmcid(work, expected):
+    assert _extract_pmcid(work) == expected

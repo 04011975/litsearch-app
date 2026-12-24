@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import html
+import re
+
 import logging
 import os
 from typing import Tuple, List, Optional
@@ -84,8 +87,53 @@ def _extract_authors(work: dict) -> List[str]:
         author = (a or {}).get("author") or {}
         name = author.get("display_name")
         if name:
-            out.append(name)
+            out.append(html.unescape(name))
     return out
+
+
+def _extract_pmcid(work: dict) -> Optional[str]:
+    ids = work.get("ids")
+
+    if not isinstance(ids, dict):
+        return None
+
+    value = ids.get("pmcid")
+
+    if not isinstance(value, str):
+        return None
+
+    value = value.strip()
+
+    match = re.fullmatch(
+        r"PMC([1-9][0-9]*)",
+        value,
+        flags=re.IGNORECASE,
+    )
+
+    if match:
+        return f"PMC{match.group(1)}"
+
+    match = re.fullmatch(
+        r"https://(?:www\.)?ncbi\.nlm\.nih\.gov/"
+        r"pmc/articles/(?:PMC)?([1-9][0-9]*)/?",
+        value,
+        flags=re.IGNORECASE,
+    )
+
+    if match:
+        return f"PMC{match.group(1)}"
+
+    match = re.fullmatch(
+        r"https://pmc\.ncbi\.nlm\.nih\.gov/"
+        r"articles/PMC([1-9][0-9]*)/?",
+        value,
+        flags=re.IGNORECASE,
+    )
+
+    if match:
+        return f"PMC{match.group(1)}"
+
+    return None
 
 
 def _landing_url(work: dict) -> Optional[str]:
@@ -173,7 +221,7 @@ def _openalex_work_to_paper(work: dict) -> Paper:
         url=_landing_url(work),
         mesh_terms=[],
         concepts=concepts,
-        pmcid=None,
+        pmcid=_extract_pmcid(work),
         has_full_text=False,
     )
 
