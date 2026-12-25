@@ -83,6 +83,17 @@ BULK_HARD_CAP = int(os.getenv("EXPORT_HARD_CAP", "2000"))
 
 PUBMED_HARD_CAP = get_required_result_window("pubmed")
 OPENALEX_BASIC_PAGING_LIMIT = get_required_result_window("openalex")
+
+CROSSREF_BASIC_PAGING_LIMIT = get_required_result_window("crossref")
+
+CROSSREF_EXPORT_BATCH_SIZE = min(
+    1000,
+    max(
+        1,
+        int(os.getenv("CROSSREF_EXPORT_BATCH_SIZE", "1000")),
+    ),
+)
+
 SEMANTIC_SCHOLAR_RELEVANCE_EXPORT_CAP = get_required_result_window(
     "semantic_scholar", "relevance"
 )
@@ -1133,6 +1144,7 @@ async def _fetch_europe_pmc_export_records(
         "final_cursor_present": bool(cursor),
     }
 
+
 async def _fetch_crossref_export_records(
     *,
     r: ArqRedis,
@@ -1155,13 +1167,27 @@ async def _fetch_crossref_export_records(
         True,
     }
 
-    page_size = min(100, max(1, int(limit)))
+    page_size = min(
+        CROSSREF_EXPORT_BATCH_SIZE,
+        max(1, int(limit)),
+    )
 
     out: list[Paper] = []
+    seen_dois: set[str] = set()
+    duplicates_skipped = 0
+
     page_i = 1
     total_count = 0
 
+    # Performance instrumentation
+    retrieval_started = time.perf_counter()
+    api_ms = 0.0
+    normalize_ms = 0.0
+    collect_ms = 0.0
+
     while len(out) < limit:
+        api_started = time.perf_counter()
+
         batch, total_count = await _run_sync(
             crossref_search,
             q,
@@ -1171,29 +1197,133 @@ async def _fetch_crossref_export_records(
             year_min=year_min_i,
             year_max=year_max_i,
             has_abstract=has_abstract,
+            max_rows=CROSSREF_EXPORT_BATCH_SIZE,
         )
+
+        batch_api_ms = (
+            time.perf_counter() - api_started
+        ) * 1000
+        api_ms += batch_api_ms
 
         if not batch:
             break
 
-        batch = normalize_papers(batch, source="crossref")
+        batch_count = len(batch)
+
+        normalize_started = time.perf_counter()
+
+        batch = normalize_papers(
+            batch,
+            source="crossref",
+        )
+
+        batch_normalize_ms = (
+            time.perf_counter() - normalize_started
+        ) * 1000
+        normalize_ms += batch_normalize_ms
+
+        collect_started = time.perf_counter()
 
         for p in batch:
             p.source = "crossref"
 
-        out.extend(batch)
+            if has_abstract and not p.abstract:
+                continue
 
-        if len(batch) < page_size:
+            doi = str(p.doi or "").strip().lower()
+
+            if doi:
+                if doi in seen_dois:
+                    duplicates_skipped += 1
+                    continue
+
+                seen_dois.add(doi)
+
+            out.append(p)
+
+            if len(out) >= limit:
+                break
+
+        batch_collect_ms = (
+            time.perf_counter() - collect_started
+        ) * 1000
+        collect_ms += batch_collect_ms
+
+        logger.info(
+            "crossref_batch_timing "
+            "job_id=%s page=%s batch_size=%s "
+            "returned=%s api_ms=%.3f "
+            "normalize_ms=%.3f collect_ms=%.3f",
+            job_id,
+            page_i,
+            page_size,
+            batch_count,
+            batch_api_ms,
+            batch_normalize_ms,
+            batch_collect_ms,
+        )
+
+        if len(out) >= limit:
+            break
+
+        if batch_count < page_size:
+            break
+
+        if page_i * page_size >= min(
+            total_count,
+            CROSSREF_BASIC_PAGING_LIMIT,
+        ):
             break
 
         page_i += 1
 
     papers = out[:limit]
 
+    cache_stats["crossref_duplicates_skipped"] = duplicates_skipped
+
+    retrieval_ms = (
+        time.perf_counter() - retrieval_started
+    ) * 1000
+
+    other_ms = max(
+        0.0,
+        retrieval_ms - api_ms - normalize_ms - collect_ms,
+    )
+
+    logger.info(
+        "crossref_retrieval_summary "
+        "requested_limit=%s collected=%s "
+        "pages_fetched=%s duplicates_skipped=%s",
+        limit,
+        len(papers),
+        page_i,
+        duplicates_skipped,
+    )
+
+    logger.info(
+        "crossref_performance_summary "
+        "job_id=%s requested_limit=%s collected=%s "
+        "page_size=%s pages_fetched=%s "
+        "api_ms=%.3f normalize_ms=%.3f "
+        "collect_ms=%.3f other_ms=%.3f "
+        "retrieval_ms=%.3f",
+        job_id,
+        limit,
+        len(papers),
+        page_size,
+        page_i,
+        api_ms,
+        normalize_ms,
+        collect_ms,
+        other_ms,
+        retrieval_ms,
+    )
+
     return papers, {
         "total_count": total_count,
         "page_size": page_size,
         "pages_fetched": page_i,
+        "duplicates_skipped": duplicates_skipped,
     }
 
 async def _fetch_doaj_export_records(

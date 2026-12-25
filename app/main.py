@@ -223,6 +223,7 @@ BULK_EXPORT_LIMIT = max(1, min(BULK_EXPORT_LIMIT, EXPORT_HARD_CAP))
 PUBMED_MAX_PAGEABLE_RESULTS = get_required_result_window("pubmed")
 OPENALEX_BASIC_PAGING_LIMIT = get_required_result_window("openalex")
 OPENALEX_CACHE_TTL_S = 600
+CROSSREF_CACHE_TTL_S = 600
 OPENALEX_TENANT_RPM = 60
 OPENALEX_GLOBAL_RPM = 600
 SEMANTIC_SCHOLAR_CACHE_TTL_S = 600
@@ -2726,17 +2727,73 @@ async def search(
         year_min_i = _safe_int(year_min, None)
         year_max_i = _safe_int(year_max, None)
 
+        redis = getattr(request.app.state, "redis", None)
+
+        ck_page = make_cache_key(
+            "cache:crossref:page",
+            {
+                "q": q,
+                "page": page_i,
+                "n": per_page,
+                "sort": ui_sort,
+                "year_min": year_min_i,
+                "year_max": year_max_i,
+                "has_abstract": bool(has_abstract),
+            },
+        )
+
+        cached_page = (
+            await cache_get_json(redis, ck_page)
+            if redis
+            else None
+        )
+
         try:
-            crossref_papers, total_count = await _run_sync(
-                crossref_search,
-                q,
-                page=page_i,
-                n=per_page,
-                sort=ui_sort,
-                year_min=year_min_i,
-                year_max=year_max_i,
-                has_abstract=bool(has_abstract),
-            )
+            if (
+                isinstance(cached_page, dict)
+                and isinstance(cached_page.get("papers"), list)
+                and isinstance(cached_page.get("total_count"), int)
+            ):
+                crossref_papers = [
+                    Paper.from_dict(d)
+                    for d in cached_page["papers"]
+                    if isinstance(d, dict)
+                ]
+                total_count = cached_page["total_count"]
+
+                logger.info(
+                    "CROSSREF SEARCH cache hit q=%r page=%s records=%s",
+                    q,
+                    page_i,
+                    len(crossref_papers),
+                )
+
+            else:
+                crossref_papers, total_count = await _run_sync(
+                    crossref_search,
+                    q,
+                    page=page_i,
+                    n=per_page,
+                    sort=ui_sort,
+                    year_min=year_min_i,
+                    year_max=year_max_i,
+                    has_abstract=bool(has_abstract),
+                )
+
+                if redis:
+                    await cache_set_json(
+                        redis,
+                        ck_page,
+                        {
+                            "papers": [
+                                p.to_dict()
+                                for p in (crossref_papers or [])
+                            ],
+                            "total_count": int(total_count),
+                        },
+                        CROSSREF_CACHE_TTL_S,
+                    )
+
         except CrossrefSearchError as exc:
             logger.warning(
                 "CROSSREF SEARCH failure q=%r page=%s error=%s",
@@ -2783,7 +2840,29 @@ async def search(
                 request, "results.html", ctx
             )
 
-        papers = [_paper_to_dict(p, source="crossref") for p in (crossref_papers or [])]
+        crossref_papers = crossref_papers or []
+
+        if has_abstract:
+            crossref_papers = [
+                p for p in crossref_papers if p.abstract
+            ]
+
+            abstract_warning = (
+                "Crossref result counts are based on the database's "
+                "native abstract filter. Records without abstract text "
+                "are excluded locally, so pages may contain fewer records."
+            )
+
+            warning = (
+                f"{warning} {abstract_warning}"
+                if warning
+                else abstract_warning
+            )
+
+        papers = [
+            _paper_to_dict(p, source="crossref")
+            for p in crossref_papers
+        ]
         papers = papers[:per_page]
 
         pageable_count = _pageable_count(
@@ -4229,25 +4308,82 @@ async def export(
                     if not batch:
                         break
 
-                    out.extend(batch)
+                    if has_abstract:
+                        out.extend(p for p in batch if p.abstract)
+                    else:
+                        out.extend(batch)
+
+                    if len(batch) < step:
+                        break
+
+                    if page_i * step >= min(
+                        _total,
+                        get_required_result_window("crossref"),
+                    ):
+                        break
+
                     page_i += 1
 
                 papers = out[:bulk_limit]
 
             else:
-                papers, _total = await _run_sync(
-                    crossref_search,
-                    q,
-                    page=page,
-                    n=n,
-                    sort=ui_sort,
-                    year_min=year_min_i,
-                    year_max=year_max_i,
-                    has_abstract=bool(has_abstract),
+                search_cache_key = make_cache_key(
+                    "cache:crossref:page",
+                    {
+                        "q": q,
+                        "page": max(1, int(page)),
+                        "n": max(1, int(n)),
+                        "sort": ui_sort,
+                        "year_min": year_min_i,
+                        "year_max": year_max_i,
+                        "has_abstract": bool(has_abstract),
+                    },
                 )
-                papers = papers or []
+
+                search_cached = (
+                    await cache_get_json(redis, search_cache_key)
+                    if redis
+                    else None
+                )
+
+                if (
+                    isinstance(search_cached, dict)
+                    and isinstance(search_cached.get("papers"), list)
+                ):
+                    papers = [
+                        Paper.from_dict(d)
+                        for d in search_cached["papers"]
+                        if isinstance(d, dict)
+                    ][:max(1, int(n))]
+
+                    logger.info(
+                        "CROSSREF EXPORT search cache hit q=%r page=%s records=%s",
+                        q,
+                        page,
+                        len(papers),
+                    )
+
+                else:
+                    papers, _total = await _run_sync(
+                        crossref_search,
+                        q,
+                        page=page,
+                        n=n,
+                        sort=ui_sort,
+                        year_min=year_min_i,
+                        year_max=year_max_i,
+                        has_abstract=bool(has_abstract),
+                    )
+
+                    papers = papers or []
+
+                if has_abstract:
+                    papers = [
+                        p for p in papers if p.abstract
+                    ]
 
         except CrossrefSearchError as exc:
+
             logger.warning(
                 "CROSSREF EXPORT failure q=%r scope=%s error=%s",
                 q,

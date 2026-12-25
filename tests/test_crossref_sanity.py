@@ -415,3 +415,45 @@ def test_crossref_search_returns_empty_results_on_success(mock_get):
     mock_get.assert_called_once()
     response.raise_for_status.assert_called_once()
     response.json.assert_called_once()
+
+
+def test_crossref_mapping_prefers_published_date():
+    paper = _map_item_to_paper(
+        {
+            "DOI": "10.1000/example",
+            "title": ["Example publication"],
+            "published": {"date-parts": [[2024, 12, 31]]},
+            "published-print": {"date-parts": [[2025, 9]]},
+            "published-online": {"date-parts": [[2024, 12, 31]]},
+            "issued": {"date-parts": [[2024, 12, 31]]},
+        }
+    )
+
+    assert paper.year == 2024
+    assert paper.publication_date == "2024-12-31"
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        (None, None),
+        ("", None),
+        ("   ", None),
+        ("<jats:p/>", None),
+        ("<jats:p></jats:p>", None),
+        ("<jats:p>&#160;</jats:p>", None),
+        ("<jats:p>Research results</jats:p>",
+         "<jats:p>Research results</jats:p>"),
+        ("Research results", "Research results"),
+    ],
+)
+def test_crossref_mapping_abstract_content(raw, expected):
+    paper = _map_item_to_paper(
+        {
+            "DOI": "10.1000/example",
+            "title": ["Example publication"],
+            "abstract": raw,
+        }
+    )
+
+    assert paper.abstract == expected

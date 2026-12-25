@@ -1975,6 +1975,7 @@ def test_export_crossref_bulk_preserves_pagination_and_record_order(
             authors=["Jane Doe"],
             journal="Example Journal",
             year=2025,
+            abstract="Example abstract",
             doi=f"10.1234/pagination-{i}",
         )
         for i in range(1, 301)

@@ -7,6 +7,9 @@ from urllib.parse import quote
 
 import requests
 
+import html
+import re
+
 from app.identifiers import normalize_doi
 from app.models.paper import Paper
 
@@ -15,6 +18,7 @@ logger = logging.getLogger("litsearch.connector.crossref")
 BASE_URL = "https://api.crossref.org"
 SEARCH_ENDPOINT = "/works"
 ROWS_MAX = 100
+API_ROWS_MAX = 1000
 
 TOOL_NAME = os.getenv("TOOL_NAME", "LitSearch")
 CONTACT_EMAIL = (os.getenv("CONTACT_EMAIL") or "").strip()
@@ -42,6 +46,16 @@ def _first_text(value) -> str:
     return ""
 
 
+def _extract_abstract(item: dict) -> Optional[str]:
+    raw = _first_text(item.get("abstract"))
+    if not raw:
+        return None
+
+    text = html.unescape(re.sub(r"<[^>]*>", "", raw)).strip()
+
+    return raw if text else None
+
+
 def _extract_authors(item: dict) -> List[str]:
     authors: List[str] = []
     contributors = item.get("author") or item.get("editor") or []
@@ -57,7 +71,7 @@ def _extract_authors(item: dict) -> List[str]:
 
 
 def _extract_year(item: dict) -> Optional[int]:
-    for key in ("published-print", "published-online", "published", "issued"):
+    for key in ("published", "published-print", "published-online", "issued"):
         parts = (item.get(key) or {}).get("date-parts") or []
         if parts and isinstance(parts[0], list) and parts[0]:
             try:
@@ -68,7 +82,7 @@ def _extract_year(item: dict) -> Optional[int]:
 
 
 def _extract_publication_date(item: dict) -> Optional[str]:
-    for key in ("published-print", "published-online", "published", "issued"):
+    for key in ("published", "published-print", "published-online", "issued"):
         parts = (item.get(key) or {}).get("date-parts") or []
         if parts and isinstance(parts[0], list) and parts[0]:
             nums = parts[0]
@@ -112,7 +126,7 @@ def _map_item_to_paper(item: dict) -> Paper:
         journal=journal,
         year=year,
         publication_date=publication_date,
-        abstract=_first_text(item.get("abstract")) or None,
+        abstract=_extract_abstract(item),
         doi=doi,
         pmcid=None,
         url=item.get("URL"),
@@ -132,11 +146,18 @@ def crossref_search(
     year_max: Optional[int] = None,
     has_abstract: bool = False,
     title_only: bool = False,
+    max_rows: int = ROWS_MAX,
 ) -> Tuple[List[Paper], int]:
     q = (q or "").strip()
 
     page = max(1, int(page))
-    n = min(max(1, int(n)), ROWS_MAX)
+
+    effective_max_rows = min(
+        max(1, int(max_rows)),
+        API_ROWS_MAX,
+    )
+
+    n = min(max(1, int(n)), effective_max_rows)
 
     if not q:
         return [], 0
