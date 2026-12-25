@@ -737,8 +737,7 @@ async def _fetch_openalex_export_records(
             cache_misses = 0
 
             try:
-                remaining_for_page = limit - ((pno - 1) * per_page)
-                batch_n = min(per_page, max(0, remaining_for_page))
+                batch_n = per_page
 
                 if batch_n <= 0:
                     async with lock:

@@ -153,3 +153,63 @@ async def test_fetch_openalex_export_records_abstract_filter_changes_cache_key(
     assert keys_without_abstract_filter
     assert keys_with_abstract_filter
     assert keys_without_abstract_filter != keys_with_abstract_filter
+
+@pytest.mark.anyio
+async def test_openalex_export_uses_fixed_batch_size(monkeypatch):
+    from app.models.paper import Paper
+
+    async def noop(*args, **kwargs):
+        return None
+
+    for name in (
+        "_throttle_or_sleep",
+        "_cache_get_json",
+        "_cache_set_json",
+        "set_job_progress",
+    ):
+        monkeypatch.setattr(f"app.jobs.export_tasks.{name}", noop)
+
+    monkeypatch.setattr(
+        "app.jobs.export_tasks.get_export_batch_size",
+        lambda source: 200,
+    )
+
+    calls = []
+
+    def fake_search(q, page, n, **kwargs):
+        calls.append((page, n))
+        start = (page - 1) * n
+        return [
+            Paper(
+                id=f"W{i}",
+                source="openalex",
+                title=f"Publication {i}",
+                doi=f"10.1234/test.{i}",
+                year=2024,
+            )
+            for i in range(start + 1, start + n + 1)
+        ], 1000
+
+    monkeypatch.setattr(
+        "app.jobs.export_tasks.openalex_search",
+        fake_search,
+    )
+
+    papers, _ = await _fetch_openalex_export_records(
+        r=None,
+        job_id="test-job",
+        source="openalex",
+        q="cancer",
+        sort="relevance",
+        limit=250,
+        meta={},
+        tenant_id="test-tenant",
+        cache_stats=_new_cache_stats(),
+        metrics=ExportMetrics(),
+    )
+
+    assert sorted(calls) == [(1, 200), (2, 200)]
+    assert len(papers) == 250
+    assert [p.doi for p in papers] == [
+        f"10.1234/test.{i}" for i in range(1, 251)
+    ]

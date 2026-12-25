@@ -3878,10 +3878,10 @@ async def export(
             else:
                 # bulk helper not included here; keep existing in your project if you have it
                 out: list[Paper] = []
-                page_size = 200
+                page_size = min(200, bulk_limit)
                 page_i = 1
                 while len(out) < bulk_limit:
-                    need = min(page_size, bulk_limit - len(out))
+                    need = page_size
                     try:
                         batch, _total = await _run_sync(
                             openalex_search,

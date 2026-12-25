@@ -2180,3 +2180,52 @@ def test_export_openalex_bulk_api_error_returns_503(
 
     assert calls[0]["has_abstract"] is True
     assert calls[1]["has_abstract"] is True
+
+
+def test_export_openalex_bulk_uses_fixed_page_size(client, monkeypatch):
+    import csv
+    import io
+
+    from app.models.paper import Paper
+
+    calls = []
+
+    def fake_openalex_search(q, page, n, **kwargs):
+        calls.append((page, n))
+        start = (page - 1) * n
+        return [
+            Paper(
+                id=f"W{i}",
+                source="openalex",
+                title=f"Publication {i}",
+                doi=f"10.1234/test.{i}",
+                year=2024,
+            )
+            for i in range(start + 1, start + n + 1)
+        ], 1000
+
+    monkeypatch.setattr(
+        "app.main.openalex_search",
+        fake_openalex_search,
+    )
+
+    r = client.get(
+        "/export/csv",
+        params={
+            "q": "cancer",
+            "source": "openalex",
+            "scope": "bulk",
+            "bulk_limit": 250,
+            "sort": "relevance",
+        },
+    )
+
+    assert r.status_code == 200
+    assert calls == [(1, 200), (2, 200)]
+
+    rows = list(csv.DictReader(io.StringIO(r.text.lstrip("\ufeff"))))
+
+    assert len(rows) == 250
+    assert [row["DOI"] for row in rows] == [
+        f"10.1234/test.{i}" for i in range(1, 251)
+    ]
