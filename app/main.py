@@ -3803,16 +3803,32 @@ async def export(
                 page_i = 1
                 while len(out) < bulk_limit:
                     need = min(page_size, bulk_limit - len(out))
-                    batch, _total = await _run_sync(
-                        openalex_search,
-                        q,
-                        page=page_i,
-                        n=need,
-                        sort=openalex_sort,
-                        year_min=_safe_int(year_min, None),
-                        year_max=_safe_int(year_max, None),
-                        has_abstract=bool(has_abstract),
-                    )
+                    try:
+                        batch, _total = await _run_sync(
+                            openalex_search,
+                            q,
+                            page=page_i,
+                            n=need,
+                            sort=openalex_sort,
+                            year_min=_safe_int(year_min, None),
+                            year_max=_safe_int(year_max, None),
+                            has_abstract=bool(has_abstract),
+                        )
+                    except OpenAlexTemporaryError as exc:
+                        logger.warning(
+                            "OPENALEX EXPORT temporary bulk failure "
+                            "q=%r page=%s error=%s",
+                            q,
+                            page_i,
+                            exc,
+                        )
+                        raise HTTPException(
+                            status_code=503,
+                            detail=(
+                                "OpenAlex export temporarily unavailable. "
+                                "Please try again later."
+                            ),
+                        ) from exc
                     if not batch:
                         break
                     out.extend(batch)
@@ -3823,6 +3839,25 @@ async def export(
                         redis, cache_key, [p.to_dict() for p in papers], 900
                     )
         else:
+            search_cache_key = make_cache_key(
+                "cache:openalex:page",
+                {
+                    "q": q,
+                    "page": page,
+                    "n": max(1, int(n)),
+                    "sort": ui_sort,
+                    "year_min": _safe_int(year_min, None),
+                    "year_max": _safe_int(year_max, None),
+                    "has_abstract": bool(has_abstract),
+                },
+            )
+
+            search_cached = (
+                await cache_get_json(redis, search_cache_key)
+                if redis
+                else None
+            )
+
             cache_key = make_cache_key(
                 "export:openalex:page",
                 {
@@ -3835,25 +3870,75 @@ async def export(
                     "has_abstract": bool(has_abstract),
                 },
             )
-            cached = await cache_get_json(redis, cache_key) if redis else None
-            if cached:
-                papers = [Paper.from_dict(d) for d in cached if isinstance(d, dict)]
-            else:
-                papers, _ = await _run_sync(
-                    openalex_search,
+
+            if (
+                isinstance(search_cached, dict)
+                and isinstance(search_cached.get("papers"), list)
+            ):
+                papers = [
+                    Paper.from_dict(d)
+                    for d in search_cached["papers"]
+                    if isinstance(d, dict)
+                ][:max(1, int(n))]
+
+                logger.info(
+                    "OPENALEX EXPORT search cache hit "
+                    "q=%r page=%s records=%s",
                     q,
-                    page=page,
-                    n=n,
-                    sort=openalex_sort,
-                    year_min=_safe_int(year_min, None),
-                    year_max=_safe_int(year_max, None),
-                    has_abstract=bool(has_abstract),
+                    page,
+                    len(papers),
                 )
-                papers = papers or []
-                if redis:
-                    await cache_set_json(
-                        redis, cache_key, [p.to_dict() for p in papers], 600
-                    )
+
+            else:
+                cached = (
+                    await cache_get_json(redis, cache_key)
+                    if redis
+                    else None
+                )
+
+                if cached:
+                    papers = [
+                        Paper.from_dict(d)
+                        for d in cached
+                        if isinstance(d, dict)
+                    ]
+                else:
+                    try:
+                        papers, _ = await _run_sync(
+                            openalex_search,
+                            q,
+                            page=page,
+                            n=n,
+                            sort=openalex_sort,
+                            year_min=_safe_int(year_min, None),
+                            year_max=_safe_int(year_max, None),
+                            has_abstract=bool(has_abstract),
+                        )
+                    except OpenAlexTemporaryError as exc:
+                        logger.warning(
+                            "OPENALEX EXPORT temporary page failure "
+                            "q=%r page=%s error=%s",
+                            q,
+                            page,
+                            exc,
+                        )
+                        raise HTTPException(
+                            status_code=503,
+                            detail=(
+                                "OpenAlex export temporarily unavailable. "
+                                "Please try again later."
+                            ),
+                        ) from exc
+
+                    papers = papers or []
+
+                    if redis:
+                        await cache_set_json(
+                            redis,
+                            cache_key,
+                            [p.to_dict() for p in papers],
+                            600,
+                        )
 
     # PUBMED
     elif source == "pubmed":

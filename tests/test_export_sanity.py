@@ -2057,3 +2057,125 @@ def test_export_crossref_bulk_preserves_pagination_and_record_order(
         f"Crossref pagination article {i}"
         for i in range(1, 251)
     ]
+
+
+def test_export_openalex_page_api_error_returns_503(
+    client, monkeypatch
+):
+    from app.connectors.openalex import OpenAlexTemporaryError
+
+    calls = []
+
+    def fake_openalex_search(*args, **kwargs):
+        calls.append(kwargs)
+
+        raise OpenAlexTemporaryError(
+            "OpenAlex rate limit exceeded (HTTP 429) after retries"
+        )
+
+    monkeypatch.setattr(
+        "app.main.openalex_search",
+        fake_openalex_search,
+    )
+
+    r = client.get(
+        "/export/csv",
+        params={
+            "q": "cancer",
+            "source": "openalex",
+            "scope": "page",
+            "page": 1,
+            "n": 5,
+            "sort": "relevance",
+            "has_abstract": 1,
+        },
+    )
+
+    assert r.status_code == 503
+
+    assert r.json()["detail"] == (
+        "OpenAlex export temporarily unavailable. "
+        "Please try again later."
+    )
+
+    assert "attachment" not in r.headers.get(
+        "content-disposition", ""
+    ).lower()
+
+    assert len(calls) == 1
+    assert calls[0]["page"] == 1
+    assert calls[0]["n"] == 5
+    assert calls[0]["has_abstract"] is True
+
+
+def test_export_openalex_bulk_api_error_returns_503(
+    client, monkeypatch
+):
+    from app.connectors.openalex import OpenAlexTemporaryError
+    from app.models.paper import Paper
+
+    calls = []
+
+    def fake_openalex_search(*args, **kwargs):
+        calls.append(kwargs)
+
+        if len(calls) == 1:
+            papers = [
+                Paper(
+                    id=f"W{i + 1}",
+                    source="openalex",
+                    title=f"OpenAlex bulk article {i}",
+                    authors=["Jane Doe"],
+                    journal="Example Journal",
+                    year=2025,
+                    doi=f"10.1234/openalex-bulk-{i}",
+                )
+                for i in range(200)
+            ]
+
+            return papers, 400
+
+        raise OpenAlexTemporaryError(
+            "OpenAlex rate limit exceeded (HTTP 429) after retries"
+        )
+
+    monkeypatch.setattr(
+        "app.main.openalex_search",
+        fake_openalex_search,
+    )
+
+    r = client.get(
+        "/export/csv",
+        params={
+            "q": "cancer",
+            "source": "openalex",
+            "scope": "bulk",
+            "bulk_limit": 400,
+            "sort": "relevance",
+            "has_abstract": 1,
+        },
+    )
+
+    assert r.status_code == 503
+
+    assert r.json()["detail"] == (
+        "OpenAlex export temporarily unavailable. "
+        "Please try again later."
+    )
+
+    assert "attachment" not in r.headers.get(
+        "content-disposition", ""
+    ).lower()
+
+    assert "OpenAlex bulk article" not in r.text
+
+    assert len(calls) == 2
+
+    assert calls[0]["page"] == 1
+    assert calls[1]["page"] == 2
+
+    assert calls[0]["n"] == 200
+    assert calls[1]["n"] == 200
+
+    assert calls[0]["has_abstract"] is True
+    assert calls[1]["has_abstract"] is True
