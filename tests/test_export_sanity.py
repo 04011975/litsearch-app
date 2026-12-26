@@ -2229,3 +2229,135 @@ def test_export_openalex_bulk_uses_fixed_page_size(client, monkeypatch):
     assert [row["DOI"] for row in rows] == [
         f"10.1234/test.{i}" for i in range(1, 251)
     ]
+
+
+@pytest.mark.parametrize(
+    "limit,expected_status",
+    [
+        (1000, 200),
+        (1001, 422),
+        (2000, 422),
+    ],
+)
+def test_async_export_doaj_result_window(
+    client, monkeypatch, limit, expected_status
+):
+    from unittest.mock import AsyncMock
+
+    class FakeARQRedis:
+        def __init__(self):
+            self.hset = AsyncMock()
+            self.expire = AsyncMock()
+            self.enqueue_job = AsyncMock()
+
+    fake_redis = FakeARQRedis()
+
+    monkeypatch.setattr("app.main.ARQ_REDIS", fake_redis)
+
+    response = client.post(
+        "/export/job",
+        params={
+            "q": "doaj export limit regression",
+            "source": "doaj",
+            "sort": "relevance",
+            "fmt": "csv",
+            "limit": limit,
+        },
+    )
+
+    assert response.status_code == expected_status
+
+    if expected_status == 422:
+        assert response.json()["detail"] == (
+            "DOAJ export is limited to the first 1000 results."
+        )
+
+        fake_redis.hset.assert_not_awaited()
+        fake_redis.expire.assert_not_awaited()
+        fake_redis.enqueue_job.assert_not_awaited()
+
+    else:
+        assert response.json()["status"] == "queued"
+
+        fake_redis.hset.assert_awaited_once()
+        fake_redis.expire.assert_awaited_once()
+        fake_redis.enqueue_job.assert_awaited_once()
+
+        mapping = fake_redis.hset.call_args.kwargs["mapping"]
+
+        assert mapping["limit"] == str(limit)
+        assert mapping["source"] == "doaj"
+        assert mapping["sort"] == "relevance"
+
+
+@pytest.mark.parametrize("has_abstract", [0, 1])
+def test_export_doaj_page_excludes_empty_abstracts(
+    client, monkeypatch, has_abstract
+):
+    def fake_doaj_search(*args, **kwargs):
+        assert kwargs["has_abstract"] is bool(has_abstract)
+
+        return [
+            Paper(
+                id="d1",
+                source="doaj",
+                title="DOAJ valid abstract publication",
+                year=2024,
+                abstract="Valid abstract text",
+            ),
+            Paper(
+                id="d2",
+                source="doaj",
+                title="DOAJ missing abstract publication",
+                year=2024,
+                abstract=None,
+            ),
+            Paper(
+                id="d3",
+                source="doaj",
+                title="DOAJ empty abstract publication",
+                year=2024,
+                abstract="",
+            ),
+            Paper(
+                id="d4",
+                source="doaj",
+                title="DOAJ whitespace abstract publication",
+                year=2024,
+                abstract="   ",
+            ),
+        ], 4
+
+    monkeypatch.setattr(
+        "app.main.doaj_search",
+        fake_doaj_search,
+    )
+
+    r = client.get(
+        "/export/csv",
+        params={
+            "q": "cancer",
+            "source": "doaj",
+            "scope": "page",
+            "page": 1,
+            "n": 10,
+            "sort": "relevance",
+            "has_abstract": has_abstract,
+        },
+    )
+
+    assert r.status_code == 200
+    assert "text/csv" in r.headers.get("content-type", "")
+    assert "DOAJ valid abstract publication" in r.text
+
+    invalid_titles = [
+        "DOAJ missing abstract publication",
+        "DOAJ empty abstract publication",
+        "DOAJ whitespace abstract publication",
+    ]
+
+    for title in invalid_titles:
+        if has_abstract:
+            assert title not in r.text
+        else:
+            assert title in r.text

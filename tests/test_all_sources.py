@@ -79,7 +79,21 @@ async def test_fetch_all_source_candidates_includes_doaj(
 
     mock_openalex_search.return_value = ([_paper("o1", "openalex")], 1)
     mock_crossref_search.return_value = ([_paper("c1", "crossref")], 1)
-    mock_doaj_search.return_value = ([_paper("d1", "doaj")], 1)
+
+    mock_doaj_search.return_value = (
+        [
+            Paper(
+                id="d1",
+                source="doaj",
+                title="Paper d1",
+                year=2025,
+                doi="10.1234/d1",
+                abstract="Valid DOAJ abstract text",
+            ),
+        ],
+        1,
+    )
+
     mock_europe_pmc_search.return_value = (
         [_paper("e1", "europe_pmc")],
         1,
@@ -994,3 +1008,101 @@ async def test_fetch_all_source_candidates_isolates_crossref_failure(
     assert len(result["combined_raw"]) == 5
 
     mock_crossref_search.assert_called_once()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("has_abstract", [False, True])
+@patch("app.all_sources.search_semantic_scholar")
+@patch("app.all_sources.europe_pmc_search")
+@patch("app.all_sources.doaj_search")
+@patch("app.all_sources.crossref_search")
+@patch("app.all_sources.openalex_search")
+@patch("app.all_sources.pubmed_fetch_details", new_callable=AsyncMock)
+@patch("app.all_sources.pubmed_search_page", new_callable=AsyncMock)
+async def test_fetch_all_source_candidates_doaj_excludes_empty_abstracts(
+    mock_pubmed_search_page,
+    mock_pubmed_fetch_details,
+    mock_openalex_search,
+    mock_crossref_search,
+    mock_doaj_search,
+    mock_europe_pmc_search,
+    mock_semantic_scholar_search,
+    has_abstract,
+) -> None:
+    from app.models.paper import Paper
+
+    pubmed_result = Mock()
+    pubmed_result.pmids = []
+
+    mock_pubmed_search_page.return_value = pubmed_result
+    mock_pubmed_fetch_details.return_value = []
+
+    mock_openalex_search.return_value = ([], 0)
+    mock_crossref_search.return_value = ([], 0)
+    mock_europe_pmc_search.return_value = ([], 0, None)
+    mock_semantic_scholar_search.return_value = ([], 0)
+
+    mock_doaj_search.return_value = (
+        [
+            Paper(
+                id="d1",
+                source="doaj",
+                title="DOAJ valid abstract publication",
+                year=2024,
+                abstract="Valid abstract text",
+            ),
+            Paper(
+                id="d2",
+                source="doaj",
+                title="DOAJ missing abstract publication",
+                year=2024,
+                abstract=None,
+            ),
+            Paper(
+                id="d3",
+                source="doaj",
+                title="DOAJ empty abstract publication",
+                year=2024,
+                abstract="",
+            ),
+            Paper(
+                id="d4",
+                source="doaj",
+                title="DOAJ whitespace abstract publication",
+                year=2024,
+                abstract="   ",
+            ),
+        ],
+        4,
+    )
+
+    result = await fetch_all_source_candidates(
+        q="cancer",
+        candidate_n=20,
+        year_min=2020,
+        year_max=2025,
+        has_abstract=has_abstract,
+    )
+
+    mock_doaj_search.assert_called_once_with(
+        "cancer",
+        page=1,
+        n=20,
+        year_min=2020,
+        year_max=2025,
+        has_abstract=has_abstract,
+        title_only=False,
+    )
+
+    assert result["failed_sources"] == []
+
+    expected_ids = (
+        ["d1"] if has_abstract
+        else ["d1", "d2", "d3", "d4"]
+    )
+
+    assert [
+        paper.id
+        for paper in result["combined_raw"]
+        if paper.source == "doaj"
+    ] == expected_ids

@@ -22,6 +22,7 @@ def _paper(pid: str) -> Paper:
         title=f"DOAJ paper {pid}",
         year=2025,
         doi=f"10.1234/{pid}",
+        abstract=f"Test abstract for {pid}",
     )
 
 
@@ -81,12 +82,14 @@ async def test_fetch_doaj_export_records(mock_doaj_search) -> None:
 @pytest.mark.anyio
 @patch("app.jobs.export_tasks.doaj_search")
 async def test_fetch_doaj_export_records_paginates(mock_doaj_search) -> None:
-    first_page = [_paper(f"d{i}") for i in range(1, 101)]
-    second_page = [_paper(f"d{i}") for i in range(101, 121)]
+    first_page = [_paper(f"d{i}") for i in range(1, 51)]
+    second_page = [_paper(f"d{i}") for i in range(51, 101)]
+    third_page = [_paper(f"d{i}") for i in range(101, 121)]
 
     mock_doaj_search.side_effect = [
         (first_page, 120),
         (second_page, 120),
+        (third_page, 120),
     ]
 
     papers, metadata = await _fetch_doaj_export_records(
@@ -104,19 +107,18 @@ async def test_fetch_doaj_export_records_paginates(mock_doaj_search) -> None:
 
     assert len(papers) == 120
     assert metadata["total_count"] == 120
-    assert metadata["page_size"] == 100
-    assert metadata["pages_fetched"] == 2
+    assert metadata["page_size"] == 50
+    assert metadata["pages_fetched"] == 3
 
-    assert mock_doaj_search.call_count == 2
+    assert mock_doaj_search.call_count == 3
 
-    first_call = mock_doaj_search.call_args_list[0]
-    second_call = mock_doaj_search.call_args_list[1]
+    for page, call in enumerate(mock_doaj_search.call_args_list, start=1):
+        assert call.kwargs["page"] == page
+        assert call.kwargs["n"] == 50
 
-    assert first_call.kwargs["page"] == 1
-    assert first_call.kwargs["n"] == 100
-
-    assert second_call.kwargs["page"] == 2
-    assert second_call.kwargs["n"] == 100
+    assert [p.id for p in papers] == [
+        f"d{i}" for i in range(1, 121)
+    ]
 
 
 @pytest.mark.anyio
@@ -202,3 +204,142 @@ async def test_all_sources_export_writes_doaj_paper(
     assert kwargs["n"] == 20
 
     assert result["ok"] is True
+
+
+@pytest.mark.anyio
+@patch("app.jobs.export_tasks.doaj_search")
+async def test_doaj_export_skips_empty_abstracts(mock_doaj_search):
+    first_page = [_paper(f"d{i}") for i in range(1, 51)]
+    second_page = [_paper(f"d{i}") for i in range(51, 101)]
+    third_page = [_paper(f"d{i}") for i in range(101, 151)]
+
+    first_page[0].abstract = None
+    second_page[0].abstract = ""
+    second_page[1].abstract = "   "
+
+    mock_doaj_search.side_effect = [
+        (first_page, 150),
+        (second_page, 150),
+        (third_page, 150),
+    ]
+
+    papers, metadata = await _fetch_doaj_export_records(
+        r=None,
+        job_id="test-job",
+        source="doaj",
+        q="cancer",
+        sort="relevance",
+        limit=100,
+        meta={"has_abstract": "1"},
+        tenant_id="test-tenant",
+        cache_stats={},
+        metrics=None,
+    )
+
+    assert len(papers) == 97
+    assert all(p.abstract and p.abstract.strip() for p in papers)
+    assert metadata["pages_fetched"] == 2
+    assert mock_doaj_search.call_count == 2
+
+    expected_ids = [
+        f"d{i}" for i in range(1, 101)
+        if i not in {1, 51, 52}
+    ]
+
+    assert [p.id for p in papers] == expected_ids
+
+    for page, call in enumerate(mock_doaj_search.call_args_list, 1):
+        assert call.kwargs["page"] == page
+        assert call.kwargs["n"] == 50
+        assert call.kwargs["has_abstract"] is True
+
+
+@pytest.mark.anyio
+@patch("app.jobs.export_tasks.doaj_search")
+async def test_doaj_export_respects_result_window(mock_doaj_search):
+    def fake_search(q, *, page, n, **kwargs):
+        offset = (page - 1) * n
+        batch = [
+            _paper(f"d{i}")
+            for i in range(offset + 1, offset + n + 1)
+        ]
+        batch[0].abstract = None
+        return batch, 5000
+
+    mock_doaj_search.side_effect = fake_search
+
+    papers, metadata = await _fetch_doaj_export_records(
+        r=None,
+        job_id="test-job",
+        source="doaj",
+        q="cancer",
+        sort="relevance",
+        limit=1000,
+        meta={"has_abstract": "1"},
+        tenant_id="test-tenant",
+        cache_stats={},
+        metrics=None,
+    )
+
+    assert len(papers) == 980
+    assert metadata["pages_fetched"] == 20
+    assert mock_doaj_search.call_count == 20
+    assert all(p.abstract and p.abstract.strip() for p in papers)
+
+    for page, call in enumerate(mock_doaj_search.call_args_list, 1):
+        assert call.kwargs["page"] == page
+        assert call.kwargs["n"] == 50
+
+    assert papers[-1].id == "d1000"
+
+
+@pytest.mark.anyio
+@patch("app.jobs.export_tasks.doaj_search")
+async def test_doaj_export_respects_partial_candidate_limit(
+    mock_doaj_search,
+):
+    first_page = [_paper(f"d{i}") for i in range(1, 51)]
+    second_page = [_paper(f"d{i}") for i in range(51, 101)]
+    third_page = [_paper(f"d{i}") for i in range(101, 151)]
+
+    first_page[0].abstract = None
+    second_page[0].abstract = ""
+
+    mock_doaj_search.side_effect = [
+        (first_page, 150),
+        (second_page, 150),
+        (third_page, 150),
+    ]
+
+    papers, metadata = await _fetch_doaj_export_records(
+        r=None,
+        job_id="test-job",
+        source="doaj",
+        q="cancer",
+        sort="relevance",
+        limit=75,
+        meta={"has_abstract": "1"},
+        tenant_id="test-tenant",
+        cache_stats={},
+        metrics=None,
+    )
+
+    assert len(papers) == 73
+    assert metadata["pages_fetched"] == 2
+    assert mock_doaj_search.call_count == 2
+
+    expected_ids = [
+        f"d{i}" for i in range(1, 76)
+        if i not in {1, 51}
+    ]
+
+    assert [p.id for p in papers] == expected_ids
+    assert all(p.abstract and p.abstract.strip() for p in papers)
+    assert papers[-1].id == "d75"
+
+    for page, call in enumerate(
+        mock_doaj_search.call_args_list, 1
+    ):
+        assert call.kwargs["page"] == page
+        assert call.kwargs["n"] == 50
+        assert call.kwargs["has_abstract"] is True

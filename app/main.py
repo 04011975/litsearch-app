@@ -3009,6 +3009,18 @@ async def search(
             has_abstract=has_abstract_flag,
         )
 
+        if has_abstract_flag:
+            doaj_papers = [
+                p for p in (doaj_papers or [])
+                if p.abstract and p.abstract.strip()
+            ]
+
+            warning = (
+                "DOAJ result counts are based on the database's native "
+                "abstract filter. Records without abstract text are excluded "
+                "locally, so pages may contain fewer records."
+            )
+
         papers = [_paper_to_dict(p, source="doaj") for p in (doaj_papers or [])]
         papers = papers[:per_page]
 
@@ -3610,6 +3622,18 @@ async def create_export_job(
 
         if ui_sort not in capabilities.supported_sorts:
             ui_sort = "relevance"
+
+    if source == "doaj":
+        doaj_limit = get_required_result_window("doaj")
+
+        if limit > doaj_limit:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"DOAJ export is limited to the first "
+                    f"{doaj_limit} results."
+                ),
+            )
 
     if source == "semantic_scholar":
 
@@ -4425,6 +4449,12 @@ async def export(
             has_abstract=has_abstract_flag,
         )
         papers = papers or []
+
+        if has_abstract_flag:
+            papers = [
+                p for p in papers
+                if p.abstract and p.abstract.strip()
+            ]
 
     # SEMANTIC SCHOLAR
     elif source == "semantic_scholar":

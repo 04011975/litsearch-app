@@ -1348,13 +1348,17 @@ async def _fetch_doaj_export_records(
         True,
     }
 
-    page_size = min(100, max(1, int(limit)))
+    page_size = min(50, max(1, int(limit)))
+    result_window = get_required_result_window("doaj")
 
     out: list[Paper] = []
     page_i = 1
     total_count = 0
+    pages_fetched = 0
 
-    while len(out) < limit:
+    candidate_limit = min(limit, result_window)
+
+    while (page_i - 1) * page_size < candidate_limit:
         batch, total_count = await _run_sync(
             doaj_search,
             q,
@@ -1365,8 +1369,14 @@ async def _fetch_doaj_export_records(
             has_abstract=has_abstract,
         )
 
+        pages_fetched += 1
+        batch_count = len(batch)
+
         if not batch:
             break
+
+        remaining_candidates = candidate_limit - (page_i - 1) * page_size
+        batch = batch[:remaining_candidates]
 
         original_ids = [str(getattr(p, "id", "") or "").strip() for p in batch]
 
@@ -1377,9 +1387,15 @@ async def _fetch_doaj_export_records(
             if original_id:
                 p.id = original_id
 
-        out.extend(batch)
+            if has_abstract and not (p.abstract and p.abstract.strip()):
+                continue
 
-        if len(batch) < page_size:
+            out.append(p)
+
+        if batch_count < page_size:
+            break
+
+        if page_i * page_size >= min(total_count, result_window):
             break
 
         page_i += 1
@@ -1389,7 +1405,7 @@ async def _fetch_doaj_export_records(
     return papers, {
         "total_count": total_count,
         "page_size": page_size,
-        "pages_fetched": page_i,
+        "pages_fetched": pages_fetched,
     }
 
 def _pubmed_pmid_key(p: Paper) -> str:

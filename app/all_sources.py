@@ -375,6 +375,12 @@ async def fetch_all_source_candidates(
                 title_only=title_only,
             )
 
+            if has_abstract:
+                papers = [
+                    p for p in (papers or [])
+                    if p.abstract and p.abstract.strip()
+                ]
+
             for p in papers or []:
                 try:
                     p.source = source

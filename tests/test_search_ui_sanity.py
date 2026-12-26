@@ -4477,3 +4477,63 @@ def test_all_sources_search_renders_crossref_failure_warning(
     assert r.context["snapshot_id"] == (
         "snapshot-crossref-failure"
     )
+
+
+@pytest.mark.parametrize("has_abstract", [0, 1])
+def test_doaj_search_excludes_empty_abstracts(
+    client, monkeypatch, has_abstract
+):
+    from app.models.paper import Paper
+
+    def fake_doaj_search(*args, **kwargs):
+        assert kwargs["has_abstract"] is bool(has_abstract)
+
+        return [
+            Paper(
+                id="d1",
+                source="doaj",
+                title="DOAJ valid abstract publication",
+                year=2024,
+                abstract="Valid abstract text",
+            ),
+            Paper(
+                id="d2",
+                source="doaj",
+                title="DOAJ empty abstract publication",
+                year=2024,
+                abstract=None,
+            ),
+        ], 2
+
+    monkeypatch.setattr("app.main.doaj_search", fake_doaj_search)
+
+    r = client.get(
+        "/search",
+        params={
+            "q": "cancer",
+            "source": "doaj",
+            "n": 10,
+            "sort": "relevance",
+            "has_abstract": has_abstract,
+        },
+    )
+
+    assert r.status_code == 200
+    assert "DOAJ valid abstract publication" in r.text
+
+    import re
+
+    assert re.search(
+        r"<strong>2</strong>\s+records retrieved",
+        r.text,
+    )
+
+    expected_shown = 1 if has_abstract else 2
+    assert f"{expected_shown} results shown on this page" in r.text
+
+    if has_abstract:
+        assert "DOAJ empty abstract publication" not in r.text
+        assert "DOAJ result counts are based" in r.text
+    else:
+        assert "DOAJ empty abstract publication" in r.text
+        assert "DOAJ result counts are based" not in r.text
