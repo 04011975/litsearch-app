@@ -4599,3 +4599,92 @@ def test_all_sources_search_page_beyond_last_page_is_consistent(
 
     assert "Boundary Paper 5" in response.text
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("building", [False, True])
+def test_europe_pmc_fallback_export_links_preserve_filters(
+    client,
+    monkeypatch,
+    building,
+):
+    from html import unescape
+    from urllib.parse import parse_qs, urlsplit
+
+    if building:
+        async def fake_enqueue_build(*args, **kwargs):
+            return None
+
+        class FakeRedis:
+            async def hgetall(self, *args, **kwargs):
+                return {
+                    b"status": b"queued",
+                    b"built_up_to_chunk": b"0",
+                }
+
+        monkeypatch.setattr("app.main._redis", FakeRedis())
+        monkeypatch.setattr("app.main.ARQ_REDIS", FakeRedis())
+        monkeypatch.setattr(
+            "app.main._epmc_get_cursor_for_chunk",
+            lambda *args, **kwargs: None,
+        )
+        monkeypatch.setattr(
+            "app.main._epmc_enqueue_build",
+            fake_enqueue_build,
+        )
+    else:
+        monkeypatch.setattr("app.main._redis", None)
+        monkeypatch.setattr("app.main.ARQ_REDIS", None)
+
+    r = client.get(
+        "/search",
+        params={
+            "q": "cancer",
+            "source": "europe_pmc",
+            "page": 2,
+            "n": 10,
+            "year_min": "2020",
+            "year_max": "2025",
+            "has_abstract": 1,
+            "mesh": "Humans|Adolescent",
+            "mesh_mode": "and",
+        },
+    )
+
+    assert r.status_code == 200
+
+    if building:
+        assert "Constructing cursor chain for deep paging." in r.text
+    else:
+        assert "Europe PMC deep paging requires Redis" in r.text
+
+    expected_filters = {
+        "year_min": ["2020"],
+        "year_max": ["2025"],
+        "has_abstract": ["1"],
+        "mesh": ["Humans|Adolescent"],
+        "mesh_mode": ["and"],
+    }
+
+    for fmt in ("csv", "ris"):
+        marker = f">{fmt.upper()} (current page)</a>"
+        assert marker in r.text
+
+        href = (
+            r.text.split(marker, 1)[0]
+            .rsplit('href="', 1)[-1]
+            .split('"', 1)[0]
+        )
+
+        parsed = urlsplit(unescape(href))
+        params = parse_qs(parsed.query)
+
+        assert parsed.path == f"/export/{fmt}"
+        assert params["source"] == ["europe_pmc"]
+        assert params["scope"] == ["page"]
+        assert params["page"] == ["2"]
+        assert params["q"] == ["cancer"]
+
+        for key, expected in expected_filters.items():
+            assert params.get(key) == expected, (
+                f"{fmt}: missing or incorrect filter {key}"
+            )

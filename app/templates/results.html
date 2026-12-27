@@ -510,9 +510,9 @@
         <a href="{{ epmc_export_url_ris }}">RIS (current page)</a>
       {% else %}
         {% set cursor_in_url = (request.query_params.get('cursor') or '') %}
-        <a href="/export/csv?q={{ q|urlencode }}&source={{ current_source|urlencode }}&scope=page&page={{ page }}&n={{ n }}&sort={{ sort|urlencode }}{% if cursor_in_url %}&cursor={{ cursor_in_url|urlencode }}{% endif %}">CSV (current page)</a>
+        <a href="/export/csv?q={{ q|urlencode }}&source={{ current_source|urlencode }}&scope=page&page={{ page }}&n={{ n }}&sort={{ sort|urlencode }}{% if cursor_in_url %}&cursor={{ cursor_in_url|urlencode }}{% endif %}&year_min={{ year_min|urlencode }}&year_max={{ year_max|urlencode }}&has_abstract={{ has_abstract }}&mesh={{ mesh|urlencode }}&mesh_mode={{ (mesh_mode or 'or')|urlencode }}">CSV (current page)</a>
         |
-        <a href="/export/ris?q={{ q|urlencode }}&source={{ current_source|urlencode }}&scope=page&page={{ page }}&n={{ n }}&sort={{ sort|urlencode }}{% if cursor_in_url %}&cursor={{ cursor_in_url|urlencode }}{% endif %}">RIS (current page)</a>
+        <a href="/export/ris?q={{ q|urlencode }}&source={{ current_source|urlencode }}&scope=page&page={{ page }}&n={{ n }}&sort={{ sort|urlencode }}{% if cursor_in_url %}&cursor={{ cursor_in_url|urlencode }}{% endif %}&year_min={{ year_min|urlencode }}&year_max={{ year_max|urlencode }}&has_abstract={{ has_abstract }}&mesh={{ mesh|urlencode }}&mesh_mode={{ (mesh_mode or 'or')|urlencode }}">RIS (current page)</a>
       {% endif %}
     {% else %}
       {% if current_source == "semantic_scholar" and ss_bulk_mode %}
