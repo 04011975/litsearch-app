@@ -1106,3 +1106,312 @@ async def test_fetch_all_source_candidates_doaj_excludes_empty_abstracts(
         for paper in result["combined_raw"]
         if paper.source == "doaj"
     ] == expected_ids
+
+
+@pytest.mark.parametrize(
+    ("year", "publication_date", "expected"),
+    [
+        (1800, None, 1800),
+        (2024, None, 2024),
+        (2199, None, 2199),
+        (1799, None, None),
+        (2200, None, None),
+        (2646, None, None),
+        (None, None, None),
+        (None, "2024-06-15", 2024),
+        (None, "2646-01-01", None),
+        (None, "1401-01-01", None),
+        (None, "invalid", None),
+        (2646, "2646-01-01", None),
+    ],
+)
+def test_all_year_value_respects_normalization_range(
+    year,
+    publication_date,
+    expected,
+) -> None:
+    from app.all_sources import all_year_value
+
+    paper = Paper(
+        id="year-test",
+        source="doaj",
+        title="Publication year validation",
+        year=year,
+        publication_date=publication_date,
+    )
+
+    assert all_year_value(paper) == expected
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("sort", "expected_titles"),
+    [
+        (
+            "date_asc",
+            [
+                "Paper A",
+                "Paper C",
+                "Paper B",
+                "Paper D",
+                "Paper E",
+                "Paper F",
+            ],
+        ),
+        (
+            "date_desc",
+            [
+                "Paper B",
+                "Paper D",
+                "Paper C",
+                "Paper A",
+                "Paper E",
+                "Paper F",
+            ],
+        ),
+    ],
+)
+async def test_all_sources_chronological_snapshot_pagination(
+    sort,
+    expected_titles,
+) -> None:
+    from app.all_sources import build_all_source_results
+
+    records = [
+        ("b", "openalex", "Paper B", 2024, "10.1234/b"),
+        ("e", "doaj", "Paper E", 2646, "10.1234/e"),
+        ("a", "pubmed", "Paper A", 2020, "10.1234/a"),
+        ("f", "semantic_scholar", "Paper F", None, "10.1234/f"),
+        ("d", "europe_pmc", "Paper D", 2024, "10.1234/d"),
+        ("c", "crossref", "Paper C", 2022, "10.1234/c"),
+        ("a-duplicate", "crossref", "Paper A", 2020, "10.1234/a"),
+    ]
+
+    papers = [
+        Paper(
+            id=pid,
+            source=source,
+            title=title,
+            year=year,
+            doi=doi,
+        )
+        for pid, source, title, year, doi in records
+    ]
+
+    redis = _FakeRedis()
+
+    with patch(
+        "app.all_sources.fetch_all_source_candidates",
+        new_callable=AsyncMock,
+    ) as mock_fetch:
+        mock_fetch.return_value = {
+            "combined_raw": papers,
+            "source_counts": {
+                "pubmed": 1,
+                "openalex": 1,
+                "crossref": 2,
+                "doaj": 1,
+                "europe_pmc": 1,
+                "semantic_scholar": 1,
+            },
+            "failed_sources": [],
+        }
+
+        first = await build_all_source_results(
+            q="chronological validation",
+            sort=sort,
+            limit=None,
+            page=1,
+            n=4,
+            redis=redis,
+        )
+
+        snapshot_id = first["snapshot_id"]
+        assert snapshot_id
+
+        second = await build_all_source_results(
+            q="chronological validation",
+            sort=sort,
+            limit=None,
+            page=2,
+            n=4,
+            redis=redis,
+            snapshot_id=snapshot_id,
+        )
+
+        assert first["total_count"] == 6
+        assert second["total_count"] == 6
+
+        assert first["duplicates_removed"] == 1
+        assert second["duplicates_removed"] == 1
+
+        assert len(first["papers"]) == 4
+        assert len(second["papers"]) == 2
+
+        assert second["snapshot_id"] == snapshot_id
+
+        combined = first["papers"] + second["papers"]
+
+        assert [p.title for p in combined] == expected_titles
+        assert len({p.doi for p in combined}) == 6
+
+        assert [p.title for p in first["all_papers"]] == expected_titles
+        assert [p.title for p in second["all_papers"]] == expected_titles
+
+        assert next(
+            p.year for p in combined if p.title == "Paper E"
+        ) == 2646
+
+        assert mock_fetch.await_count == 1
+
+
+@pytest.mark.anyio
+async def test_all_sources_page_beyond_last_page_is_clamped() -> None:
+    from app.all_sources import build_all_source_results
+
+    papers = [
+        _paper(f"p{i}", "pubmed")
+        for i in range(1, 6)
+    ]
+
+    with patch(
+        "app.all_sources.fetch_all_source_candidates",
+        new_callable=AsyncMock,
+    ) as mock_fetch:
+        mock_fetch.return_value = {
+            "combined_raw": papers,
+            "source_counts": {"pubmed": 5},
+            "failed_sources": [],
+        }
+
+        result = await build_all_source_results(
+            q="pagination boundary validation",
+            sort="relevance",
+            limit=None,
+            page=5,
+            n=2,
+        )
+
+        assert result["total_count"] == 5
+        assert len(result["papers"]) == 1
+        assert result["papers"][0].id == "p5"
+        assert mock_fetch.await_count == 1
+
+
+@pytest.mark.anyio
+async def test_all_sources_snapshot_page_beyond_last_page_is_clamped() -> None:
+    from app.all_sources import build_all_source_results
+
+    papers = [
+        _paper(f"p{i}", "pubmed")
+        for i in range(1, 6)
+    ]
+
+    redis = _FakeRedis()
+
+    with patch(
+        "app.all_sources.fetch_all_source_candidates",
+        new_callable=AsyncMock,
+    ) as mock_fetch:
+        mock_fetch.return_value = {
+            "combined_raw": papers,
+            "source_counts": {"pubmed": 5},
+            "failed_sources": [],
+        }
+
+        first = await build_all_source_results(
+            q="snapshot pagination boundary validation",
+            sort="relevance",
+            limit=None,
+            page=1,
+            n=2,
+            redis=redis,
+        )
+
+        snapshot_id = first["snapshot_id"]
+        assert snapshot_id
+
+        result = await build_all_source_results(
+            q="snapshot pagination boundary validation",
+            sort="relevance",
+            limit=None,
+            page=5,
+            n=2,
+            redis=redis,
+            snapshot_id=snapshot_id,
+        )
+
+        assert first["total_count"] == 5
+        assert [p.id for p in first["papers"]] == ["p1", "p2"]
+
+        assert result["total_count"] == 5
+        assert len(result["papers"]) == 1
+        assert result["papers"][0].id == "p5"
+        assert result["snapshot_id"] == snapshot_id
+        assert mock_fetch.await_count == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("record_count", "page", "expected_ids"),
+    [
+        (5, 0, ["p1", "p2"]),
+        (5, -1, ["p1", "p2"]),
+        (0, 1, []),
+        (0, 5, []),
+    ],
+)
+async def test_all_sources_pagination_boundary_cases(
+    record_count,
+    page,
+    expected_ids,
+) -> None:
+    from app.all_sources import build_all_source_results
+
+    papers = [
+        _paper(f"p{i}", "pubmed")
+        for i in range(1, record_count + 1)
+    ]
+
+    redis = _FakeRedis()
+
+    with patch(
+        "app.all_sources.fetch_all_source_candidates",
+        new_callable=AsyncMock,
+    ) as mock_fetch:
+        mock_fetch.return_value = {
+            "combined_raw": papers,
+            "source_counts": {"pubmed": record_count},
+            "failed_sources": [],
+        }
+
+        first = await build_all_source_results(
+            q="pagination boundary cases",
+            sort="relevance",
+            limit=None,
+            page=page,
+            n=2,
+            redis=redis,
+        )
+
+        snapshot_id = first["snapshot_id"]
+        assert snapshot_id
+
+        second = await build_all_source_results(
+            q="pagination boundary cases",
+            sort="relevance",
+            limit=None,
+            page=page,
+            n=2,
+            redis=redis,
+            snapshot_id=snapshot_id,
+        )
+
+        for result in (first, second):
+            assert result["total_count"] == record_count
+            assert len(result["all_papers"]) == record_count
+            assert [p.id for p in result["papers"]] == expected_ids
+            assert result["duplicates_removed"] == 0
+
+        assert second["snapshot_id"] == snapshot_id
+        assert mock_fetch.await_count == 1

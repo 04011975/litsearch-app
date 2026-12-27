@@ -4537,3 +4537,65 @@ def test_doaj_search_excludes_empty_abstracts(
     else:
         assert "DOAJ empty abstract publication" in r.text
         assert "DOAJ result counts are based" not in r.text
+
+
+def test_all_sources_search_page_beyond_last_page_is_consistent(
+    client,
+    monkeypatch,
+):
+    from app.models.paper import Paper
+
+    papers = [
+        Paper(
+            id=f"p{i}",
+            source="pubmed",
+            title=f"Boundary Paper {i}",
+            year=2025,
+            doi=f"10.1234/p{i}",
+        )
+        for i in range(1, 6)
+    ]
+
+    calls = []
+
+    async def fake_fetch_all_source_candidates(*args, **kwargs):
+        calls.append(kwargs)
+        return {
+            "combined_raw": papers,
+            "source_counts": {"pubmed": 5},
+            "failed_sources": [],
+        }
+
+    monkeypatch.setattr(
+        "app.all_sources.fetch_all_source_candidates",
+        fake_fetch_all_source_candidates,
+    )
+
+    response = client.get(
+        "/search",
+        params={
+            "q": "pagination boundary validation",
+            "source": "all",
+            "page": 5,
+            "n": 2,
+            "sort": "relevance",
+        },
+    )
+
+    assert response.status_code == 200
+
+    ctx = response.context
+
+    assert ctx["page"] == 3
+    assert ctx["total_pages"] == 3
+    assert ctx["total_count"] == 5
+
+    assert len(ctx["papers"]) == 1
+    assert ctx["papers"][0]["title"] == "Boundary Paper 5"
+
+    assert ctx["previous_url"] is not None
+    assert "page=2" in ctx["previous_url"]
+    assert ctx["next_url"] is None
+
+    assert "Boundary Paper 5" in response.text
+    assert len(calls) == 1

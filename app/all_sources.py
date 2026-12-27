@@ -54,20 +54,22 @@ def _get_value(p, *names):
 
 
 def all_year_value(p):
-    raw = _get_value(p, "year", "publication_year", "pub_year")
+    from app.core.normalize import normalize_year
 
-    if raw:
-        try:
-            return int(str(raw)[:4])
-        except Exception:
-            pass
+    raw = _get_value(p, "year", "publication_year", "pub_year")
+    year = normalize_year(raw)
+
+    if year is not None:
+        return year
 
     date_value = _get_value(p, "publication_date")
-
     if date_value:
         try:
-            return datetime.fromisoformat(str(date_value)[:10]).year
-        except Exception:
+            parsed_year = datetime.fromisoformat(
+                str(date_value)[:10]
+            ).year
+            return normalize_year(parsed_year)
+        except (ValueError, TypeError):
             return None
 
     return None
@@ -681,6 +683,10 @@ async def build_all_source_results(
 
         page_i = max(1, int(page or 1))
         n_i = max(1, int(n or 10))
+
+        total_pages = max(1, (total_count + n_i - 1) // n_i)
+        page_i = min(page_i, total_pages)
+
         start = (page_i - 1) * n_i
         end = start + n_i
 
@@ -761,6 +767,10 @@ async def build_all_source_results(
 
     page_i = max(1, int(page or 1))
     n_i = max(1, int(n or 10))
+
+    total_pages = max(1, (total_count + n_i - 1) // n_i)
+    page_i = min(page_i, total_pages)
+
     start = (page_i - 1) * n_i
     end = start + n_i
 
