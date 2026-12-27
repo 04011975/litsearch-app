@@ -597,8 +597,8 @@ def test_semantic_scholar_async_relevance_export_page_cache(
             sort="relevance",
             limit=350,
             meta={
-                "year_min": "",
-                "year_max": "",
+                "year_min": "2020",
+                "year_max": "2024",
                 "has_abstract": "0",
             },
             tenant_id="test-tenant",
@@ -1080,3 +1080,93 @@ def test_europe_pmc_async_export_uses_batches_of_200(monkeypatch):
 
     assert cursor_info["cursor"] == "cursor-450"
     assert cursor_info["final_cursor_present"] is True
+
+
+def test_semantic_scholar_async_relevance_ignores_year_filters(
+    monkeypatch,
+):
+    from app.models.paper import Paper
+
+    calls = []
+
+    async def fake_async_noop(*args, **kwargs):
+        return None
+
+    def fake_search_semantic_scholar(
+        q,
+        *,
+        page=1,
+        n=10,
+        year_min=None,
+        year_max=None,
+        has_abstract=False,
+    ):
+        calls.append(
+            {
+                "year_min": year_min,
+                "year_max": year_max,
+                "has_abstract": has_abstract,
+            }
+        )
+
+        return [
+            Paper(
+                id="ss-year-filter-regression",
+                source="semantic_scholar",
+                title="Semantic Scholar year filter regression",
+                authors=["Test Author"],
+                journal="Test Journal",
+                year=2025,
+                doi="10.1234/ss-year-filter-regression",
+                abstract="Test abstract",
+            )
+        ], 1
+
+    for name in (
+        "set_job_progress",
+        "_throttle_or_sleep",
+        "_cache_get_json",
+        "_cache_set_json",
+    ):
+        monkeypatch.setattr(
+            export_tasks,
+            name,
+            fake_async_noop,
+        )
+
+    monkeypatch.setattr(
+        export_tasks,
+        "search_semantic_scholar",
+        fake_search_semantic_scholar,
+    )
+
+    papers, summary = asyncio.run(
+        export_tasks._fetch_semantic_scholar_export_records(
+            r=object(),
+            job_id="test-ss-relevance-year-filters",
+            source="semantic_scholar",
+            q="semantic scholar year filter regression",
+            sort="relevance",
+            limit=1,
+            meta={
+                "year_min": "2020",
+                "year_max": "2024",
+                "has_abstract": "1",
+            },
+            tenant_id="test-tenant",
+            cache_stats=export_tasks._new_cache_stats(),
+            metrics=export_tasks.ExportMetrics(),
+        )
+    )
+
+    assert calls == [
+        {
+            "year_min": None,
+            "year_max": None,
+            "has_abstract": True,
+        }
+    ]
+
+    assert len(papers) == 1
+    assert papers[0].year == 2025
+    assert summary["ss_mode_for_summary"] == "relevance"

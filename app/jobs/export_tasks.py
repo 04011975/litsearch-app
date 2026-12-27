@@ -2224,6 +2224,9 @@ async def _fetch_semantic_scholar_export_records(
     else:
         ss_mode_for_summary = "relevance"
 
+        year_min_i = None
+        year_max_i = None
+
         effective_limit = min(requested_limit, SEMANTIC_SCHOLAR_RELEVANCE_EXPORT_CAP)
         ss_effective_limit = effective_limit
 
