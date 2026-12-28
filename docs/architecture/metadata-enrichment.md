@@ -30,7 +30,28 @@ Metadata enrichment
 Paper detail UI
 ```
 
-In the current v0.6.0 runtime, metadata enrichment is applied to paper detail requests rather than to the complete search result set. This keeps enrichment separate from primary retrieval and avoids enriching every candidate returned during search.
+In the existing LitSearch runtime, metadata enrichment is applied
+to paper detail requests rather than to the complete search result
+set. This keeps enrichment separate from primary retrieval and
+avoids enriching every candidate returned during search.
+
+The existing enrichment architecture is retained within the
+v0.7.0 scope.
+
+The six primary scholarly retrieval sources remain unchanged.
+Metadata enrichment providers, including OpenCitations, are not
+considered additional primary literature retrieval sources.
+
+Automatic Crossref PMCID enrichment through additional Europe PMC
+requests is not included in the existing architecture, in accordance
+with the accepted architectural decision.
+
+Unimplemented enrichment functionality and possible future providers
+listed in this document do not constitute active v0.7.0 development
+commitments.
+
+No additional enrichment implementation is required within the
+approved v0.7.0 scope.
 
 ## Core Components
 
