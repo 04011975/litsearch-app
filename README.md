@@ -514,6 +514,58 @@ The connector capability registry remains the authoritative
 implementation reference for applicable source and search
 mode capabilities.
 
+### Pagination and Navigation Capabilities
+
+The connector capability registry defines the supported pagination
+mechanisms, navigation capabilities and result windows.
+
+| Source or mode | Pagination | Previous | Last | Go to page | Declared result window |
+| --- | --- | --- | --- | --- | ---: |
+| PubMed | Page | Yes | Yes | Yes | 10,000 |
+| Europe PMC | Cursor | Yes | Yes* | Yes* | Not declared |
+| OpenAlex | Page | Yes | Yes | Yes | 10,000 |
+| Crossref | Page | Yes | Yes | Yes | 10,000 |
+| DOAJ | Page | Yes | Yes | Yes | 1,000 |
+| Semantic Scholar relevance | Page | Yes | No | Yes | 1,000 |
+| Semantic Scholar chronological | Token | Yes | No | No | Not declared |
+| All Sources | Snapshot | Yes | Yes | Yes | Not declared |
+
+*Europe PMC Last and direct page navigation depend on the
+availability of the existing cursor caching and background
+worker infrastructure.
+
+Navigation capabilities remain subject to the availability of
+applicable records, snapshots, cursors and continuation state.
+
+Semantic Scholar relevance supports direct page navigation
+within its declared 1,000-record result window.
+
+Semantic Scholar chronological retrieval uses continuation
+tokens and does not support arbitrary page jumps or direct
+last-page navigation.
+
+OpenAlex, PubMed and Crossref have a declared navigable
+result window of 10,000 records.
+
+DOAJ and Semantic Scholar relevance have a declared result
+window of 1,000 records.
+
+An undeclared result window does not imply unlimited retrieval.
+
+All Sources remains subject to bounded candidate retrieval.
+
+Declared search result windows are distinct from export limits
+and do not independently guarantee retrieval of the complete
+requested result set.
+
+The capability registry describes Literature Search capabilities.
+Exact Identifier Lookup and Exact Title Search retain their
+separately defined retrieval and matching semantics.
+
+The authoritative implementation reference is:
+
+[Connector Capability Registry](app/connector_capabilities.py).
+
 ---
 
 ## 6. All Sources Aggregation
