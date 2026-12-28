@@ -1,26 +1,21 @@
-LitSearch — Reproducible Literature Search Tool
+# LitSearch — Reproducible Literature Search Tool
 
-Version: 0.6.0
+**Version:** 0.7.0
+**Release status:** Pre-release — final release acceptance pending
 
-Sources:
-- PubMed
-- Europe PMC
-- OpenAlex
-- Semantic Scholar
-- Crossref
-- DOAJ
+**Sources:** PubMed · Europe PMC · OpenAlex · Semantic Scholar · Crossref · DOAJ
 
-Architecture:
-- FastAPI
-- Redis
-- ARQ
-- Docker
+**Architecture:** Python · FastAPI · Jinja2 · Redis · ARQ · Docker
+
+---
 
 ## 1. Project Overview
 
-LitSearch is a web-based literature search application designed to support reproducible, transparent, and multi-source academic literature retrieval through programmatic access to scientific literature databases.
+LitSearch is a web-based scientific literature search application
+designed to support transparent, structured and reproducible academic
+literature retrieval through programmatic access to scholarly databases.
 
-The system currently integrates six literature retrieval sources:
+The application integrates six primary literature retrieval sources:
 
 - PubMed (NCBI E-utilities)
 - Europe PMC
@@ -29,532 +24,1036 @@ The system currently integrates six literature retrieval sources:
 - Crossref
 - DOAJ
 
-LitSearch also supports metadata enrichment on paper detail pages through
-separate enrichment providers, including PubMed MeSH enrichment and
-OpenCitations citation/reference counts. Enrichment providers augment retrieved
-records without acting as primary literature retrieval sources.
+LitSearch supports three search modes:
+
+- Literature Search
+- Identifier Lookup (DOI, PMID and PMCID)
+- Exact Title Search
+
+The application also provides an All Sources retrieval mode that
+combines candidate records from the six supported databases.
 
 LitSearch enables:
 
-- structured literature searching
-- deterministic query construction
-- reproducible result retrieval
-- export of bibliographic records
-- cross-source deduplication
-- multi-source comparison
-- aggregated searching across multiple literature databases
+- Structured literature searching.
+- Deterministic query construction.
+- Exact publication identification.
+- Source-specific search and filtering.
+- Cross-source aggregation and deduplication.
+- Metadata normalization.
+- Source provenance preservation.
+- Snapshot-based pagination.
+- Bibliographic record exports.
+- Asynchronous bulk export workflows.
 
-LitSearch performs literature identification and retrieval only.
+Metadata enrichment is available on publication detail pages through
+separate enrichment providers, including PubMed MeSH enrichment and
+OpenCitations citation and reference count enrichment.
 
-Interpretation, screening, quality assessment, evidence synthesis, and inclusion decisions remain the responsibility of the researcher.
+Enrichment providers augment retrieved records without acting as
+additional primary literature retrieval sources.
+
+LitSearch performs literature identification, retrieval, metadata
+processing and export.
+
+Interpretation, study screening, critical appraisal, evidence synthesis,
+and inclusion decisions remain the responsibility of the researcher.
+
+---
 
 ## 2. Research Context & Motivation
 
-Systematic, semi-systematic, and exploratory literature searches are central to academic research. However, many searches are still performed through graphical interfaces of bibliographic databases, which can make:
-	• precise documentation difficult
-	• reproduction of queries challenging
-	• methodological transparency limited
-	• comparison across literature sources cumbersome
-LitSearch addresses these challenges by:
-	• exposing all query parameters explicitly
-	• enforcing deterministic query construction
-	• supporting retrieval from multiple literature databases
-	• providing cross-source aggregation and deduplication
-	• enabling reproducible exports
-	• supporting containerized and reproducible execution environments
-By maintaining explicit search parameters, normalized record structures, and reproducible export workflows, LitSearch helps researchers document and reproduce literature searches more reliably.
-The system supports literature identification and retrieval but does not automate study screening, critical appraisal, evidence synthesis, or interpretation of results. These activities remain the responsibility of the researcher.
+Systematic, semi-systematic and exploratory literature searches are
+central components of academic research.
 
+Many literature searches are performed manually through graphical
+interfaces provided by individual bibliographic databases.
+
+This may introduce difficulties in:
+
+- Precise documentation of search parameters.
+- Reproduction of search strategies.
+- Comparison across literature databases.
+- Management of duplicate publications.
+- Consistent export of retrieved bibliographic records.
+- Documentation of source-specific retrieval limitations.
+
+LitSearch addresses these challenges by:
+
+- Exposing applicable search parameters explicitly.
+- Supporting deterministic query construction.
+- Providing a canonical publication data model.
+- Supporting retrieval from multiple literature databases.
+- Centralizing cross-source aggregation and deduplication.
+- Preserving source provenance.
+- Providing consistent export workflows within the validated scope.
+- Supporting containerized and reproducible execution environments.
+
+LitSearch supports transparent literature identification but does
+not automate the methodological assessment or interpretation of
+retrieved publications.
+
+Upstream databases may change over time. Repeating an identical
+query does not guarantee an identical result set.
+
+---
 
 ## 3. System Architecture
 
-LitSearch is implemented as a containerized web application designed for reproducible literature retrieval across multiple scientific literature databases.
+LitSearch is implemented as a containerized web application.
 
-Core Components
-FastAPI backend (Python, asynchronous)
-Jinja2 templates for result rendering
-Redis for caching and background task coordination
-ARQ worker for asynchronous export jobs
-Docker / Docker Compose for reproducible deployment
-Source-specific connector layer
-Cross-source aggregation and deduplication pipeline
-Architecture Overview
+### Core Components
 
-Search Flow
+| Component | Technology or responsibility |
+| --- | --- |
+| Backend | Python and FastAPI |
+| Frontend | Jinja2 templates |
+| Caching and state management | Redis |
+| Asynchronous export processing | ARQ |
+| Deployment | Docker and Docker Compose |
+| XLSX generation | openpyxl |
+| Automated testing | pytest |
+| Retrieval connectors | Source-specific API integrations |
+| Federated retrieval | Centralized All Sources pipeline |
+| Deduplication | Centralized deduplication logic |
+| Capability management | Connector capability registry |
+| Metadata representation | Canonical Paper model |
 
-User Query
-↓
-FastAPI (main.py)
-↓
-Connector Layer
-↓
-PubMed / Europe PMC / OpenAlex / Semantic Scholar / Crossref / DOAJ
-↓
-Canonical Paper Model
-↓
-Optional All Sources Aggregation
-↓
-Cross-Source Deduplication
-↓
-Global Sorting
-↓
-Template Rendering (Jinja2)
+### Search Flow
 
-All Sources Processing
+```text
+User search request
+        |
+        v
+FastAPI application
+        |
+        v
+Search mode and connector capability handling
+        |
+        v
+Source-specific or centralized All Sources retrieval
+        |
+        v
+Canonical Paper model
+        |
+        v
+Applicable filtering and deduplication
+        |
+        v
+Source-specific or centralized result ordering
+        |
+        v
+Applicable pagination and snapshot handling
+        |
+        v
+Jinja2 result rendering
+```
 
-The All Sources workflow performs:
+### All Sources Processing
 
-Candidate retrieval from multiple literature sources.
-Merge of source-specific result sets.
-Cross-source deduplication:
-DOI matching
-normalized title matching
-Final result ordering:
-Relevance → source-balanced interleaving
-Most recent → publication year descending
-Oldest first → publication year ascending
-Pagination and export generation.
-Export Flow (Asynchronous)
+The centralized All Sources workflow performs:
 
+1. Concurrent candidate retrieval.
+2. Candidate set merging.
+3. Cross-source deduplication.
+4. Applicable metadata merging.
+5. Centralized result ordering.
+6. Redis-backed snapshot creation for search results.
+7. Snapshot-based pagination.
+
+Applicable search and export workflows reuse the existing
+centralized retrieval and deduplication architecture.
+
+### Asynchronous Export Flow
+
+```text
 POST /export/job
-↓
-Redis Queue
-↓
-ARQ Worker (run_export_job)
-↓
-Batch Retrieval (API + Cache)
-↓
-Merge and Deduplication
-↓
-File Generation (CSV / RIS / XLSX)
-↓
-Download Endpoint
+        |
+        v
+Redis queue
+        |
+        v
+ARQ export worker
+        |
+        v
+Source-specific or centralized retrieval
+        |
+        v
+Applicable caching, filtering and deduplication
+        |
+        v
+Preservation of applicable result ordering
+        |
+        v
+CSV / RIS / XLSX generation
+        |
+        v
+Export download endpoint
+```
 
-Caching Strategy
+### Caching Strategy
 
-LitSearch uses Redis-based caching for:
+Redis is used for applicable:
 
-paginated API responses
-export batches
-Europe PMC cursor states
-export candidate retrieval
+- Search response caching.
+- Publication detail caching.
+- Export batch caching.
+- Europe PMC cursor state management.
+- Semantic Scholar retrieval caching.
+- All Sources search snapshots.
+- PubMed search snapshots.
+- Background job coordination.
 
-Two execution modes are supported:
+Cache availability may substantially influence observed
+retrieval and export performance.
 
-Cold cache
+### Architecture Documentation
 
-API-bound retrieval
-higher latency
+- [Architecture Overview](docs/architecture/README.md)
+- [All Sources Behavior](docs/architecture/all-sources-behavior.md)
+- [Architecture Decision Log](docs/architecture/decision-log.md)
+- [Metadata Enrichment Architecture](docs/architecture/metadata-enrichment.md)
 
-Warm cache
-
-cache-assisted retrieval
-significantly faster execution
-Design Principle
-
-LitSearch uses a canonical Paper model to normalize metadata from all supported sources. This enables:
-
-source-agnostic rendering
-consistent export behavior
-cross-source deduplication
-unified filtering and sorting
-reproducible search workflows
+---
 
 ## 4. Data Sources
 
-PubMed
+LitSearch remains limited to six primary scholarly retrieval
+sources.
 
-Accessed through NCBI E-utilities (ESearch + EFetch).
+### PubMed
 
-Supported features:
+PubMed is accessed through NCBI E-utilities, including
+ESearch and EFetch.
 
-free-text search
-publication year filtering
-abstract availability filtering
-MeSH-based refinement
+Supported functionality includes:
 
-Limitations:
-
-pagination limited to 10,000 results
-Europe PMC
-
-Europe PMC is used as a complementary biomedical source.
-
-Features:
-
-broader metadata coverage
-open access indicators
-full-text linking
-cursor-based deep paging
-
-Current behavior:
-
-Europe PMC contributes relevance-ranked candidate records.
-Final ordering in All Sources is applied centrally after source merging.
-Cursor-based navigation supports deep retrieval.
-
-Pagination:
-
-cursor-based navigation
-deep paging supported via cursor chaining
-OpenAlex
-
-OpenAlex is an open multidisciplinary scholarly database.
-
-Advantages:
-
-strong DOI metadata
-broad interdisciplinary coverage
-citation-rich metadata
+- Literature Search.
+- Applicable exact identifier retrieval.
+- Publication year filtering.
+- Abstract availability filtering.
+- MeSH-based refinement.
+- Relevance sorting.
+- Native most-recent-first sorting.
+- Page-based navigation within the declared result window.
 
 Limitations:
 
-no controlled vocabulary (e.g. MeSH)
-Semantic Scholar
+- Navigable search results are limited to the first 10,000
+  records.
+- Oldest-first sorting is intentionally unsupported.
+- Displayed publication dates may differ from publication
+  dates used by native PubMed filtering or sorting.
+
+Native PubMed result ordering is preserved.
+
+### Europe PMC
+
+Europe PMC provides complementary biomedical literature
+retrieval and publication metadata.
+
+Supported functionality includes:
+
+- Literature Search.
+- Applicable exact identifier retrieval.
+- Publication year filtering.
+- Abstract availability filtering.
+- MeSH-based refinement.
+- Relevance sorting.
+- Cursor-based navigation.
+
+Deep paging depends on the existing cursor caching and
+background worker infrastructure.
+
+Limitations:
+
+- Standalone sorting is relevance-only.
+- External API latency and availability may vary.
+- Deep paging requires applicable cursor availability.
+
+### OpenAlex
+
+OpenAlex provides multidisciplinary scholarly literature
+retrieval and bibliographic metadata.
+
+Supported functionality includes:
+
+- Literature Search.
+- Applicable exact identifier retrieval.
+- Publication year filtering.
+- Abstract availability filtering.
+- Relevance sorting.
+- Most-recent-first sorting.
+- Oldest-first sorting.
+- Page-based navigation within applicable result windows.
+
+Limitations:
+
+- MeSH refinement is not supported.
+- Metadata coverage varies between publications.
+- Retrieval remains subject to source-specific limits.
+
+### Semantic Scholar
 
 Semantic Scholar is integrated through the Graph API.
 
-Supported modes:
+The application distinguishes between relevance and
+chronological retrieval modes.
 
-Relevance mode
-ranked retrieval
-capped export depth
-intended for relevance-oriented searches
-Chronological mode
-token-based bulk pagination
-supports larger exports
-used for Most recent and Oldest first sorting
+#### Relevance Mode
 
-Features:
+- Relevance ordering.
+- Offset-based retrieval.
+- Navigation within the declared relevance result window.
+- Local abstract filtering.
+- Export retrieval limited to the first 1,000 API results.
 
-rich metadata
-author information
-abstract retrieval
-venue metadata
+Standalone publication year filtering is disabled.
+
+#### Chronological Mode
+
+- Most-recent-first sorting.
+- Oldest-first sorting.
+- Publication year filtering.
+- Abstract availability filtering.
+- Continuation token-based pagination.
+- Existing bulk export capabilities.
+
+Direct arbitrary page jumps and last-page navigation are
+not supported in chronological mode.
 
 Limitations:
 
-no controlled vocabulary
-API latency may exceed other sources
-direct last-page navigation is unavailable in chronological mode
+- External rate limits may affect availability and latency.
+- Local filtering may reduce the number of records shown
+  on a page.
+- Upstream result counts may differ from locally eligible
+  result counts.
+- Independent live API requests may return different
+  records or ordering.
 
+All Sources retains its established federated filter
+behavior, including applicable local Semantic Scholar
+year filtering.
 
-## 5. Query Construction & Filtering
+### Crossref
 
-LitSearch constructs searches using explicit URL parameters. All search parameters remain visible and reproducible, enabling transparent documentation of search strategies.
+Crossref provides multidisciplinary DOI-based scholarly
+publication metadata.
 
-Parameter	Description
-source	literature source (PubMed, Europe PMC, OpenAlex, Semantic Scholar, or All Sources)
-q	free-text search query
-year_min	minimum publication year
-year_max	maximum publication year
-has_abstract	filter records with abstracts
-mesh    MeSH refinement (PubMed and Europe PMC)
-mesh_mode	AND / OR combination for MeSH terms
-sort	relevance, most recent, or oldest first
-page	pagination
-n	records per page
+Supported functionality includes:
 
-Supported capabilities vary by source and search mode. The user interface uses
-the connector capability registry to expose only applicable sort, filter, and
-navigation behavior.
+- Literature Search.
+- Exact DOI retrieval.
+- Publication year filtering.
+- Abstract availability filtering.
+- Relevance sorting.
+- Most-recent-first sorting.
+- Oldest-first sorting.
+- Page-based navigation.
 
-Notable source-specific behavior:
+Limitations:
 
-- PubMed supports relevance and newest-first sorting, but not oldest-first.
-- Europe PMC supports relevance sorting only and uses cursor-based pagination.
-- OpenAlex and Crossref support relevance, newest-first, and oldest-first.
-- DOAJ supports relevance sorting only.
-- Semantic Scholar relevance mode uses page-based retrieval and does not support
-  direct page jumps, last-page navigation, or year filtering.
-- Semantic Scholar chronological mode uses token-based retrieval for newest-first
-  and oldest-first sorting and supports year filtering.
-- Crossref exposes at most a 10,000-record navigable result window.
-- DOAJ exposes at most a 1,000-record navigable result window.
-- Semantic Scholar relevance mode exposes at most a 1,000-record result window.
+- The navigable result window is limited to the first
+  10,000 records.
+- Abstract availability and metadata completeness vary.
+- Local abstract filtering may reduce the number of
+  returned records.
+- PMCID metadata is not automatically enriched through
+  additional Europe PMC requests.
+
+The existing Crossref export schema and native retrieval
+ordering are preserved.
+
+### DOAJ
+
+DOAJ provides retrieval of scholarly articles indexed by
+the Directory of Open Access Journals.
+
+Supported functionality includes:
+
+- Literature Search.
+- Publication year filtering.
+- Abstract availability filtering.
+- Relevance sorting.
+- Page-based navigation.
+
+Limitations:
+
+- The navigable result window is limited to the first
+  1,000 records.
+- Chronological sorting is intentionally unsupported.
+- Local abstract filtering may produce fewer records
+  than requested.
+- Export collection remains subject to the existing
+  candidate limits.
+
+---
+
+## 5. Search Modes, Query Construction & Filtering
+
+### Literature Search
+
+Literature Search supports keyword-based academic literature
+retrieval using a selected source or All Sources.
+
+Query construction respects the existing connector-specific
+search and filter semantics.
+
+Identical search input does not imply identical query
+interpretation across upstream databases.
+
+### Identifier Lookup
+
+Identifier Lookup supports exact publication identification
+using:
+
+- DOI.
+- PMID.
+- PMCID.
+
+The existing identifier lookup pipeline validates and
+normalizes identifiers and verifies exact matches.
+
+Identifier Lookup does not silently fall back to keyword
+search when an identifier is invalid, unsupported or
+not found.
+
+Supported identifier retrieval depends on the applicable
+source capabilities.
+
+### Exact Title Search
+
+Exact Title Search supports publication identification
+using a supplied publication title.
+
+The existing source-specific title retrieval and matching
+semantics are preserved.
+
+Missing matches are not silently replaced by unrelated
+keyword results.
+
+Dedicated Author Search and Journal Search are intentionally
+excluded from the approved LitSearch scope.
+
+### Query Parameters
+
+Applicable search parameters are exposed through the
+application's request interface.
+
+| Parameter | Description |
+| --- | --- |
+| `source` | Selected literature source or All Sources |
+| `q` | Search query or applicable lookup input |
+| `lookup` | Exact DOI, PMID or PMCID lookup |
+| `year_min` | Minimum publication year |
+| `year_max` | Maximum publication year |
+| `has_abstract` | Abstract availability filter |
+| `mesh` | Applicable MeSH refinement |
+| `mesh_mode` | AND / OR combination for MeSH terms |
+| `sort` | Requested sorting mode |
+| `page` | Results page |
+| `n` | Number of records per page |
+| `snapshot_id` | Applicable search snapshot reference |
+| `cursor` | Applicable cursor-based navigation state |
+| `token` | Applicable continuation token |
+| `ss_state` | Applicable Semantic Scholar retrieval state |
+
+Not every parameter is supported by every source or
+search mode.
 
 Example:
 
+```text
 /search?source=pubmed&q=type%202%20diabetes&year_min=2015&has_abstract=1&page=1
+```
 
-All parameters remain visible in the URL, enabling:
+### Supported Sorting Modes
 
-reproducible search execution
-transparent documentation of search strategies
-consistent export generation
-repeatable retrieval across supported literature sources
+| Source | Relevance | Most recent first | Oldest first |
+| --- | --- | --- | --- |
+| PubMed | Yes | Yes | No |
+| Europe PMC | Yes | No | No |
+| OpenAlex | Yes | Yes | Yes |
+| Semantic Scholar | Yes | Yes | Yes |
+| Crossref | Yes | Yes | Yes |
+| DOAJ | Yes | No | No |
+| All Sources | Yes | Yes | Yes |
+
+Semantic Scholar chronological sorting uses its chronological
+retrieval mode rather than relevance mode.
+
+All Sources applies ordering centrally to the retrieved
+and deduplicated candidate set.
+
+### Supported Literature Search Filters
+
+| Source or mode | Year range | Abstract required | MeSH |
+| --- | --- | --- | --- |
+| PubMed | Yes | Yes | Yes |
+| Europe PMC | Yes | Yes | Yes |
+| OpenAlex | Yes | Yes | No |
+| Semantic Scholar relevance | No | Yes | No |
+| Semantic Scholar chronological | Yes | Yes | No |
+| Crossref | Yes | Yes | No |
+| DOAJ | Yes | Yes | No |
+| All Sources | Yes | Yes | No |
+
+This table describes declared Literature Search capabilities.
+
+Filter implementation may be native, local or a combination
+of both.
+
+MeSH is not exposed as a general All Sources user interface
+capability.
+
+Dedicated Publication Type, Language and Open Access filters
+are deferred beyond v0.7.0.
+
+The connector capability registry remains the authoritative
+implementation reference for applicable source and search
+mode capabilities.
+
+---
 
 ## 6. All Sources Aggregation
 
-LitSearch supports a multi-source search mode ("All Sources") that retrieves
-candidate records from:
+All Sources combines candidate records from the six
+supported scholarly retrieval sources.
 
-- PubMed
-- Europe PMC
-- OpenAlex
-- Semantic Scholar
-- Crossref
-- DOAJ
+### Retrieval Architecture
 
-Workflow:
+The central workflow is:
 
-1. Retrieve source-specific candidate sets.
-2. Merge candidate records.
-3. Deduplicate records:
-   - DOI-based matching
-   - normalized-title matching (fallback)
-4. Apply final global sorting:
-   - Relevance → source-balanced interleaving
-   - Most recent → publication year descending
-   - Oldest first → publication year ascending
-5. Paginate results.
-6. Generate exports from the same candidate-generation pipeline.
+1. Retrieve bounded candidate sets concurrently.
+2. Isolate individual source failures.
+3. Merge candidate records.
+4. Apply centralized cross-source deduplication.
+5. Preserve applicable metadata and provenance.
+6. Apply centralized ordering.
+7. Store the applicable search snapshot.
+8. Paginate the stable result set.
 
-This design ensures that All Sources exports and on-screen results are generated
-from identical retrieval and deduplication logic.
+The default configured candidate target is:
+
+```text
+ALL_SOURCES_CANDIDATE_LIMIT = 2000
+```
+
+Effective retrieval depth differs between connectors.
+
+The configured candidate target is not a strict global
+upper limit on the combined candidate set.
+
+All Sources is bounded and non-exhaustive.
+
+### Deduplication
+
+The existing centralized deduplication architecture uses
+publication identifiers and applicable bibliographic
+metadata.
+
+Matching may include:
+
+- DOI.
+- PMID.
+- PMCID.
+- Applicable bibliographic matching.
+
+Duplicate handling depends on the completeness and quality
+of upstream metadata.
+
+Complete identification of every duplicate publication is
+not guaranteed.
+
+### Result Ordering
+
+Supported All Sources sorting modes:
+
+- Relevance: deterministic source-balanced interleaving.
+- Most recent first: centralized chronological ordering.
+- Oldest first: centralized chronological ordering.
+
+Upstream relevance scores are not directly treated as
+equivalent global relevance scores.
+
+The supported publication year normalization range is
+1800–2199.
+
+Records without supported sorting years are placed after
+records with supported years in both chronological
+sorting directions.
+
+Original publication metadata is preserved.
+
+### Snapshot Pagination
+
+All Sources uses Redis-backed search snapshots to preserve
+the composition and ordering of an active result set.
+
+Subsequent navigation operates on the same applicable
+snapshot instead of repeating federated retrieval for
+every page.
+
+Snapshot expiration, reconstruction or upstream changes
+may result in a different candidate set.
+
+### Search and Export Consistency
+
+Applicable current-page exports can reuse the search
+snapshot.
+
+Asynchronous bulk exports reuse the existing centralized
+retrieval and deduplication architecture.
+
+An independent bulk export is not guaranteed to reproduce
+the exact candidate set of an earlier search snapshot.
+
+The All Sources interface explicitly communicates bounded
+retrieval and applicable source failures.
+
+For detailed architectural behavior, see:
+
+[All Sources Behavior](docs/architecture/all-sources-behavior.md).
+
+---
 
 ## 7. Canonical Data Model
 
-All records are normalized into a unified schema.
+Retrieved publications are normalized into the shared
+`Paper` model.
 
-Model: Paper
+Principal fields include:
 
-Core fields:
+| Field | Description |
+| --- | --- |
+| `id` | Publication record identifier |
+| `source` | Retrieval or canonical source |
+| `title` | Publication title |
+| `authors` | Author metadata |
+| `journal` | Journal or publication venue |
+| `year` | Publication year |
+| `publication_date` | Available publication date |
+| `abstract` | Abstract text |
+| `doi` | Digital Object Identifier |
+| `pmcid` | PubMed Central identifier |
+| `url` | Publication URL |
+| `mesh_terms` | Available MeSH metadata |
+| `has_full_text` | Available full-text indicator |
+| `concepts` | Available concept metadata |
+| `citation_count` | Available citation count |
+| `reference_count` | Available reference count |
+| `enrichment_sources` | Enrichment provenance |
 
-id
-source
-title
-authors
-journal
-year
-abstract
-doi
-url
-pmcid
-mesh_terms
-has_full_text
-concepts
-citation_count
-reference_count
-enrichment_sources
+The canonical model enables:
 
-Benefits:
+- Consistent publication rendering.
+- Source-independent record processing.
+- Cross-source deduplication.
+- Metadata merging.
+- Consistent export generation.
+- Preservation of available source provenance.
 
-source-agnostic rendering
-consistent export behavior
-cross-source deduplication
-unified filtering and sorting
-easier integration of additional literature sources
-simplified maintenance and extensibility
-
-Enrichment metadata is kept separate from retrieval identity. The `source`
-field identifies where the paper was retrieved, while `enrichment_sources`
-records provenance for metadata added by enrichment providers.
+Missing metadata remains subject to the existing
+normalization and format-specific fallback rules.
 
 ### Metadata Enrichment
 
-Paper detail pages can augment retrieved metadata through a separate
-best-effort enrichment pipeline.
+Publication detail pages can augment retrieved metadata
+through the existing best-effort enrichment pipeline.
 
-Current providers include:
+Implemented enrichment providers include:
 
-- PubMed MeSH enrichment
-- OpenCitations citation and reference counts
+- PubMed MeSH enrichment.
+- OpenCitations citation and reference count enrichment.
 
-Enrichment is separate from primary literature retrieval. Provider failures do
-not discard the retrieved paper, existing identity metadata is preserved, and
-provenance for added metadata is recorded in `enrichment_sources`.
+Enrichment remains separate from primary literature
+retrieval.
 
-OpenCitations is therefore an enrichment provider, not one of the six primary
-literature retrieval sources.
+Provider failures do not discard the retrieved publication.
+
+Existing identity metadata is preserved.
+
+Enrichment provenance is stored separately from retrieval
+identity through `enrichment_sources`.
+
+OpenCitations is not an additional primary literature
+retrieval source.
+
+All Sources bulk enrichment is not part of the existing
+implemented v0.7.0 scope.
+
+See:
+
+[Metadata Enrichment Architecture](docs/architecture/metadata-enrichment.md).
+
+---
 
 ## 8. Export Functionality
 
-Supported formats:
+LitSearch supports bibliographic exports in:
 
-CSV
-RIS
-XLSX
+- CSV.
+- RIS.
+- XLSX.
 
-Exports are generated from normalized records.
+Availability depends on the applicable export workflow.
 
-Asynchronous Export Jobs
+### Current-Page Export
 
-Large exports are processed asynchronously:
+Available current-page export workflows preserve the
+applicable search parameters, filters and ordering.
 
-POST /export/job
-↓
-Redis Queue
-↓
-ARQ Worker
-↓
-Batch Retrieval (API + Cache)
-↓
-Merge and Deduplication
-↓
-Sorting
-↓
-File Generation
-↓
-Download Endpoint
+Supported All Sources and PubMed current-page exports
+can reuse the corresponding search snapshot.
 
-Export Logging
+CSV and RIS current-page export behavior has been
+validated within the documented scenarios.
 
-Each export job records:
+### Asynchronous Bulk Export
 
-batches processed
-cache hits and misses
-API fetches
-total records collected
-duplicates removed (when applicable)
-execution time
-All Sources Export Consistency
+Larger export requests use the existing asynchronous
+ARQ export infrastructure.
 
-All Sources exports use the same retrieval, merge, deduplication, and sorting pipeline as the web interface.
+The user submits an export request, monitors job progress
+and downloads the completed export file.
 
-Validated sort modes:
+Available export selections include:
 
-Relevance
-Most recent
-Oldest first
+- First 100.
+- First 500.
+- First 1000.
+- First 2000.
 
-Validated export scopes:
+Supported limits depend on the source, search mode and
+export workflow.
 
-First 100
-First 500
-First 1000
-First 2000
+Semantic Scholar relevance exports and DOAJ exports remain
+subject to their existing 1,000-record result windows.
 
+Identifier Lookup exports are subject to their applicable
+exact publication lookup scope.
+
+### Export Logging
+
+The existing export logging infrastructure records
+applicable retrieval and processing metrics, including:
+
+- Batch activity.
+- Cache hits and misses.
+- API retrieval activity.
+- Records collected.
+- Duplicate removal.
+- Execution time.
+- Export completion or failure.
+
+Detailed metric availability may vary by source and
+export implementation.
+
+### Export Consistency
+
+Applicable search and export workflows preserve:
+
+- Supported source-specific capabilities.
+- Search filter parameters.
+- Existing retrieval ordering.
+- Source-specific pagination behavior.
+- Centralized All Sources deduplication.
+- Existing publication metadata representations.
+
+Cross-format consistency has been validated within the
+documented scenarios.
+
+Complete field-level equivalence across every source,
+mode and export format is not independently established.
+
+Requested export counts are not guaranteed when matching
+publications, eligible records or upstream retrieval
+capacity are insufficient.
+
+---
 
 ## 9. Performance Characteristics
 
-Performance depends strongly on caching, source latency, and external API responsiveness.
+Export and search performance depend on:
 
-Cold Cache (API-bound)
+- Upstream API latency.
+- Source-specific API rate limits.
+- Query characteristics.
+- Retrieval depth.
+- Record availability.
+- Cache availability.
+- Background worker availability.
+- Network conditions.
 
-When records must be retrieved from external APIs:
+### Cold Cache
 
-execution time depends on source-specific latency
-throughput varies by source and query complexity
-large exports may require multiple API requests
-Warm Cache (cache-assisted)
+When publication records are not already cached:
 
-When results are available from Redis cache:
+- External API retrieval is required.
+- Multiple API requests may be necessary.
+- Response times vary by source and requested record count.
 
-substantially lower response times
-reduced external API traffic
-significantly higher throughput
-Observations
-caching provides substantial performance improvements
-export performance scales with cache availability
-system stability has been validated under tested export workloads
-external API rate limits and latency remain outside application control
+### Warm Cache
+
+When applicable cached records are available:
+
+- External API traffic may be reduced.
+- Retrieval latency may decrease substantially.
+- Repeated exports may complete more quickly.
+
+The existing source-specific batch sizes, caching strategies
+and retrieval mechanisms are retained.
+
+Completed export validation demonstrated acceptable
+performance within the documented scenarios.
+
+Observed benchmark results are not universal performance
+guarantees.
+
+Detailed measurements are retained in the development
+history.
+
+---
 
 ## 10. Reproducibility
 
-LitSearch ensures reproducibility through:
+LitSearch supports reproducible literature retrieval through:
 
-containerized execution (Docker)
-explicit query parameters
-deterministic query construction
-canonical data model
-exportable outputs
+- Explicit search parameters.
+- Deterministic query construction.
+- Source-specific capability handling.
+- Canonical metadata normalization.
+- Centralized cross-source deduplication.
+- Applicable snapshot-based navigation.
+- Exportable publication records.
+- Containerized execution environments.
 
-Configuration via .env:
+### Configuration
 
+Applicable configuration is provided through environment
+variables and the existing `.env` configuration.
+
+Example:
+
+```dotenv
 NCBI_API_KEY=your_api_key
 CONTACT_EMAIL=your_email@example.com
 TOOL_NAME=LitSearch
+```
 
-Additional reproducibility guarantees:
+Actual API keys and credentials must not be committed to
+version control.
 
-- canonical record normalization
-- DOI-based cross-source deduplication
-- normalized-title deduplication fallback
-- deterministic export generation
-- identical candidate generation for UI and exports
+### Reproducibility Boundaries
+
+Reproducibility is supported at the level of documented
+search parameters and retrieval procedures.
+
+Identical result sets cannot be guaranteed across
+independent live searches because:
+
+- Upstream databases are continuously updated.
+- Native relevance ranking may change.
+- Publication metadata may change.
+- External APIs may become unavailable.
+- Source-specific result windows may apply.
+- Cached snapshots may expire.
+
+Available snapshots provide result stability within their
+applicable lifetime.
+
+Researchers should retain exported records and record
+the search parameters, selected databases and search date
+for subsequent methodological documentation.
+
+---
 
 ## 11. Installation
 
-Requirements
-Docker
-Docker Compose
-Run
+### Requirements
+
+- Docker.
+- Docker Compose.
+- Applicable API credentials and configuration where required.
+
+### Start the Application
+
+From the project directory:
+
+```bash
 docker compose up --build
-Application
+```
+
+### Application URL
+
+```text
 http://localhost:8001
-Health Check
+```
+
+### Health Endpoint
+
+```text
 http://localhost:8001/health
-First Startup
+```
 
-On first startup, LitSearch will:
+### First Startup
 
-Start the FastAPI application.
-Initialize Redis connectivity.
-Start background export workers.
-Connect to external literature APIs as needed.
+The configured Docker services provide:
 
-The application is ready when the health endpoint returns a successful response.
+- FastAPI application.
+- Redis connectivity.
+- Background export worker infrastructure.
 
-## 12. Development Utilities
+External scholarly APIs are accessed as required by the
+applicable retrieval workflows.
 
-Sanity Check
-Install development dependencies:
+A successful health response does not independently
+establish availability of every external provider or
+every export workflow.
+
+---
+
+## 12. Development Utilities & Validation
+
+### Development Dependencies
+
+```bash
 pip install -r requirements-dev.txt
-Run the sanity check suite:
+```
+
+### Sanity Check
+
+```bash
 python scripts/sanity_check.py
-Validation Coverage
-The sanity check validates:
-	• application availability
-	• external API connectivity
-	• PubMed connector
-	• Europe PMC connector
-	• OpenAlex connector
-	• Semantic Scholar connector
-	• pagination behavior
-	• Europe PMC deep paging
-	• CSV and RIS exports
-	• asynchronous export jobs
-	• export download functionality
-	• Redis availability
-The utility provides a lightweight regression test for verifying that the application and its external integrations are functioning correctly after configuration changes or code updates.
+```
+
+The existing sanity check utility provides a lightweight
+running-application validation mechanism.
+
+Its actual validation coverage is determined by the
+implemented script.
+
+### Automated Regression Testing
+
+Run the non-integration regression suite:
+
+```bash
+python -m pytest -m "not integration"
+```
+
+Applicable live integration tests are maintained separately
+and depend on external API and local infrastructure
+availability.
+
+### Current Validation Status
+
+The following development phases are completed within their
+documented validation scopes:
+
+- Step 209 / SI-03 — Search Interface and Connector
+  Capability Validation.
+- Step 210 — Search and Export Consistency.
+
+The latest application-wide non-integration regression
+suite following the Step 210 implementation corrections
+produced:
+
+| Validation criterion | Result |
+| --- | ---: |
+| Passed tests | 708 |
+| Failed tests | 0 |
+| Deselected integration tests | 27 |
+| Execution time | 393.43 seconds |
+
+The excluded integration tests were not part of this
+particular regression execution.
+
+Targeted regression results overlap with the application-wide
+suite and must not be counted separately.
+
+Final release candidate validation remains outstanding.
+
+See:
+
+[v0.7.0 Development History](docs/roadmap/v0.7.0-development-history.md).
+
+---
 
 ## 13. Golden Query Validation
 
-The following reference queries can be used for manual validation of source connectivity, pagination, result rendering, and export functionality.
+The following reference queries can be used for manual
+source connectivity, result rendering and applicable
+navigation checks.
 
-PubMed
-/search?source=pubmed&q=type%202%20diabetes&year_min=2015&has_abstract=1
-Europe PMC
-/search?source=europe_pmc&q=type%202%20diabetes
-OpenAlex
-/search?source=openalex&q=type%202%20diabetes
-Semantic Scholar
-/search?source=semantic_scholar&q=type%202%20diabetes
-Crossref
-/search?source=crossref&q=type%202%20diabetes
-DOAJ
-/search?source=doaj&q=type%202%20diabetes
+| Source | Reference query |
+| --- | --- |
+| PubMed | `/search?source=pubmed&q=type%202%20diabetes&year_min=2015&has_abstract=1` |
+| Europe PMC | `/search?source=europe_pmc&q=type%202%20diabetes` |
+| OpenAlex | `/search?source=openalex&q=type%202%20diabetes` |
+| Semantic Scholar | `/search?source=semantic_scholar&q=type%202%20diabetes` |
+| Crossref | `/search?source=crossref&q=type%202%20diabetes` |
+| DOAJ | `/search?source=doaj&q=type%202%20diabetes` |
+| All Sources | `/search?source=all&q=type%202%20diabetes` |
 
-These queries are intended as stable regression checks and can be used after code changes, dependency upgrades, or infrastructure updates.
+These queries are reference scenarios rather than
+permanently fixed expected result sets.
+
+Live upstream result counts, metadata and ordering may
+change over time.
+
+---
 
 ## 14. Limitations
 
-external API rate limits remain outside application control
-PubMed retrieval is limited to the first 10,000 records
-metadata completeness varies across literature sources
-OpenAlex and Semantic Scholar do not provide controlled vocabularies comparable to MeSH
-Semantic Scholar may return overlapping records across paginated retrieval
-LitSearch performs source-level and cross-source deduplication, but upstream data quality may affect matching
-large exports depend on Redis and asynchronous worker availability
-external API latency may influence search and export performance
+The existing application limitations include:
 
-Crossref navigation is limited to the first 10,000 records
-DOAJ navigation is limited to the first 1,000 records
-Semantic Scholar relevance-mode retrieval is limited to the first 1,000 records
-source capabilities for sorting, filtering, and navigation are not uniform
+- External API availability and rate limits remain outside
+  direct application control.
+- Metadata completeness varies between scholarly sources.
+- Source-specific search, sorting and filtering capabilities
+  are not uniform.
+- PubMed navigation is limited to the first 10,000 results.
+- Crossref navigation is limited to the first 10,000 results.
+- DOAJ navigation is limited to the first 1,000 results.
+- Semantic Scholar relevance retrieval is limited to the
+  first 1,000 API results.
+- Semantic Scholar standalone relevance search does not
+  support publication year filtering.
+- PubMed oldest-first sorting is intentionally unsupported.
+- Europe PMC and DOAJ retain relevance-only sorting.
+- Local abstract filtering may reduce the number of
+  returned publications.
+- Native upstream counts may differ from locally eligible
+  record counts.
+- All Sources is bounded and non-exhaustive.
+- Global chronological completeness is not guaranteed
+  for All Sources.
+- Upstream metadata quality may affect deduplication.
+- Publication date representations may differ between
+  native filtering, sorting and displayed metadata.
+- Independent live retrieval operations may return
+  different publication sets.
+- Snapshots depend on Redis availability and expiration.
+- Large asynchronous exports depend on background worker
+  availability.
+- Complete metadata equivalence across every export
+  format and source has not been independently established.
+- RIS import compatibility with every external reference
+  management application has not been established.
+- Existing validation results apply to the documented
+  scenarios.
+
+Functional acceptance does not independently establish
+commercial API usage compliance or production deployment
+readiness.
+
+---
 
 ## 15. Development Architecture
+
+The following overview highlights the principal
+application modules and directories.
 
 ```text
 app/
@@ -562,7 +1061,6 @@ app/
 ├── all_sources.py
 ├── connector_capabilities.py
 ├── redis_client.py
-│
 ├── connectors/
 │   ├── pubmed.py
 │   ├── europe_pmc.py
@@ -571,75 +1069,229 @@ app/
 │   ├── crossref.py
 │   ├── doaj.py
 │   └── opencitations.py
-│
 ├── core/
 │   ├── deduplication.py
 │   └── retry.py
-│
 ├── enrichment/
 │   ├── base.py
 │   ├── cache.py
 │   ├── merge.py
 │   ├── pipeline.py
 │   └── providers/
-│
 ├── jobs/
 │   ├── arq_worker.py
 │   ├── epmc_tasks.py
 │   └── export_tasks.py
-│
 ├── models/
 │   └── paper.py
-│
-├── enrichers/
+├── routes/
 ├── services/
-├── specializations/
 └── templates/
+```
 
-Key responsibilities:
+This is a selected architecture overview rather than an
+exhaustive repository listing.
 
-main.py — FastAPI application, request handling, search orchestration, and UI rendering
-all_sources.py — shared All Sources helper logic
-redis_client.py — Redis connection management
-connectors/ — source-specific API integrations
-core/deduplication.py — DOI/title-based deduplication utilities
-core/retry.py — retry helpers for external API calls
-jobs/arq_worker.py — ARQ worker configuration
-jobs/epmc_tasks.py — Europe PMC background/cursor tasks
-jobs/export_tasks.py — asynchronous export generation
-models/paper.py — canonical Paper data model
-templates/ — Jinja2 user interface templates
-connector_capabilities.py — source- and mode-specific search capability registry
-enrichment/ — metadata enrichment provider, pipeline, merge, cache, and provenance logic
+### Key Responsibilities
 
-## 16. Future Extensions
+| Module or directory | Responsibility |
+| --- | --- |
+| `app/main.py` | Application entry point, request handling and search orchestration |
+| `app/all_sources.py` | Centralized federated retrieval |
+| `app/connector_capabilities.py` | Source and search mode capability definitions |
+| `app/connectors/` | Provider-specific API integrations |
+| `app/core/` | Shared processing, deduplication and retry utilities |
+| `app/enrichment/` | Metadata enrichment pipeline and merge policies |
+| `app/jobs/` | Background retrieval and asynchronous exports |
+| `app/models/paper.py` | Canonical publication data model |
+| `app/routes/` | Modular application routes |
+| `app/services/` | Application service logic |
+| `app/templates/` | Jinja2 user interface templates |
+| `app/redis_client.py` | Redis connection management |
 
-- further helper centralization in all_sources.py
-- improved export streaming
-- additional literature databases
-- enhanced monitoring and observability
-- optional fuzzy-title similarity matching
-- advanced ranking and relevance tuning
+Further architectural details and accepted design
+decisions are documented in:
 
-## 17. Citation & Reuse
+[Architecture Documentation](docs/architecture/README.md).
 
-LitSearch is intended for research, educational, and methodological purposes.
+---
 
-If LitSearch contributes to published research, systematic reviews, evidence syntheses, or academic coursework, please acknowledge or cite the project where appropriate.
+## 16. Development Scope & Future Extensions
 
-Users remain responsible for the design, execution, interpretation, and reporting of literature searches conducted with the software.
+### Completed Functional Scope
+
+The required v0.7.0 functional scope includes:
+
+- Literature Search.
+- Exact DOI Lookup.
+- Exact PMID Lookup.
+- Exact PMCID Lookup.
+- Exact Title Search.
+- Connector capability handling.
+- All Sources federated retrieval.
+- Search and export consistency.
+- Existing asynchronous export functionality.
+
+Step 209 and Step 210 are completed within their
+documented validation scopes.
+
+### Remaining Release Activities
+
+The existing remaining release activities include:
+
+- Completion of applicable technical documentation.
+- Final release candidate validation.
+- Final release notes.
+- Final GitHub Release preparation.
+
+### Future Development Areas
+
+Previously identified future development areas include:
+
+- AI-assisted interpretation of retrieved literature.
+- Integration with BibQPrompt.com.
+- User authentication and account management.
+- Subscription and access management.
+- Commercial SaaS deployment.
+- Paid literature search service workflows.
+
+These areas are separate from the implemented v0.7.0
+retrieval scope.
+
+AI interpretation must remain separate from deterministic
+literature retrieval.
+
+### Deferred or Excluded Features
+
+The following filters are deferred beyond v0.7.0:
+
+- Publication Type.
+- Language.
+- Open Access.
+
+Dedicated Author Search and Journal Search remain
+explicitly out of scope.
+
+The existing architecture remains limited to the six
+supported primary retrieval sources.
+
+No additional literature database integrations are
+included in the active roadmap.
+
+See:
+
+[v0.7.0 Roadmap](docs/roadmap/v0.7.0-roadmap.md).
+
+---
+
+## 17. Citation, Reuse & Commercial Readiness
+
+LitSearch is designed to support research, educational
+and methodological literature retrieval workflows.
+
+If LitSearch contributes to published research, systematic
+reviews, evidence syntheses or academic coursework,
+acknowledge or cite the project where appropriate.
+
+Researchers remain responsible for:
+
+- Search design.
+- Database selection.
+- Documentation of retrieval procedures.
+- Assessment of retrieval completeness.
+- Study screening.
+- Critical appraisal.
+- Interpretation and reporting of results.
+
+### Provider Terms and Metadata Reuse
+
+External scholarly databases and enrichment providers
+may have different terms governing:
+
+- API access.
+- Commercial use.
+- Metadata reuse.
+- Metadata redistribution.
+- Storage and caching.
+- Export functionality.
+- Attribution.
+
+Technical access to a provider API does not independently
+establish permission for commercial use or unrestricted
+metadata redistribution.
+
+### Commercial Production Gate
+
+Commercial production deployment remains subject to the
+existing Commercial Production Gate.
+
+The required assessment covers both intended
+commercial models:
+
+- SaaS subscription access.
+- Paid literature search service workflows.
+
+Commercial API usage permissions, metadata reuse
+conditions, security, privacy and production readiness
+must be assessed before commercial production approval.
+
+Commercial production approval has not yet been
+established.
+
+Related documentation:
+
+- [Provider Licensing](docs/provider-licensing.md)
+- [API Licensing Matrix](docs/compliance/api-licensing-matrix.md)
+
+---
 
 ## 18. Summary
 
-LitSearch operationalizes reproducible literature searching through:
-	• deterministic query construction
-	• multi-database integration
-	• All Sources aggregation
-	• cross-source deduplication
-	• canonical record normalization
-	• unified filtering and sorting
-	• consistent UI and export generation
-	• asynchronous export workflows
-	• Redis-based caching
-	• containerized reproducibility
-The system provides a transparent and reproducible framework for literature identification and retrieval across multiple scientific literature databases while remaining source-agnostic and extensible.
+LitSearch provides a structured and transparent framework
+for scientific literature identification and retrieval
+through:
+
+- Six scholarly retrieval sources.
+- Literature Search.
+- Exact identifier lookup.
+- Exact title retrieval.
+- Centralized All Sources aggregation.
+- Source-specific capability handling.
+- Cross-source deduplication.
+- Canonical metadata normalization.
+- Source provenance preservation.
+- Snapshot-based pagination.
+- CSV, RIS and XLSX exports.
+- Asynchronous bulk export workflows.
+- Redis-backed caching.
+- Containerized execution.
+
+The application prioritizes retrieval reliability,
+methodological transparency, maintainability and
+reproducibility within documented architectural
+boundaries.
+
+LitSearch remains a literature retrieval tool rather
+than an automated evidence interpretation system.
+
+### Project Documentation
+
+- [Architecture Documentation](docs/architecture/README.md)
+- [Architecture Decision Log](docs/architecture/decision-log.md)
+- [All Sources Behavior](docs/architecture/all-sources-behavior.md)
+- [Metadata Enrichment](docs/architecture/metadata-enrichment.md)
+- [v0.7.0 Roadmap](docs/roadmap/v0.7.0-roadmap.md)
+- [v0.7.0 Development History](docs/roadmap/v0.7.0-development-history.md)
+
+---
+
+**Version:** 0.7.0
+
+**Functional validation:** Completed within documented Step 209 and
+Step 210 validation scopes.
+
+**Final release acceptance:** Pending.
+
+**Commercial production approval:** Pending.
+
+**Last updated:** 28 December 2026.
